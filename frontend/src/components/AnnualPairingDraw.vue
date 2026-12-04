@@ -71,7 +71,7 @@ defineExpose({reveal})
   <header><span>主持人抽签</span><span>{{waitingNext?'':busy?'正在揭晓':complete?'已保存':''}}</span></header>
   <div class="pairing-title"><h2>{{kind==='opening'?'首轮抽签':title}}</h2></div>
   <div v-if="!busy&&!complete" class="pairing-wait"><strong>{{kind==='opening'?'19支战队':kind==='second'?'10支战队':kind==='semi'?'四强集结':'突围对决'}}</strong><button class="start-lottery" @click="emit('start')">开始</button></div>
-  <div v-else class="pairing-results" :class="{many:kind==='opening',sequential:busy}" aria-live="polite">
+  <div v-else class="pairing-results" :class="{many:kind==='opening',sequential:busy,'second-round':kind==='second' && !busy}" aria-live="polite">
    <article v-for="(row,r) in rows" v-show="complete||r===rows.length-1" :key="row.id" :class="{bye:row.id==='bye'}"><small>{{row.label}}</small><div><template v-for="(_,i) in row.names" :key="i"><span v-if="i" class="pairing-vs">VS</span><b :class="{rolling:busy&&!locked.includes(slotIndex(r,i)),locked:locked.includes(slotIndex(r,i))}">{{names[slotIndex(r,i)]||'待揭晓'}}</b></template></div><section v-if="rowRevealed(row,r)" class="pairing-lineups" :class="{single:row.teams.length===1}" aria-label="双方阵容"><section v-for="(team,side) in row.teams" :key="team?.id||side" class="lineup-team"><h3>{{team?.name||'待定'}}</h3><div v-for="(player,index) in showNames?(team?.players||[]):[]" :key="player.id||index" class="lineup-player"><span>{{player.role}}</span><strong>{{player.name}}<small v-if="player.is_captain||team.captain_id===player.id" class="lineup-captain">队长</small></strong></div><p v-if="!showNames||!team?.players?.length" class="lineup-private">队员未公开</p></section></section></article>
   </div>
   <footer v-if="waitingNext"><button class="start-lottery" @click="nextGroup">下一组</button></footer>
@@ -83,7 +83,7 @@ defineExpose({reveal})
 </style>
 
 <style scoped>
-.pairing-results:not(:has(article:nth-child(1):last-child)){max-width:900px}.pairing-results article{min-height:150px;padding:30px;box-sizing:border-box}.pairing-results article>div{min-height:85px;justify-content:center;gap:50px}.pairing-results b{font-size:46px}.pairing-results article>small{text-align:center;font-size:16px}.pairing-results.many:has(.rolling),.pairing-results.many:has(~footer .start-lottery){display:block}.pairing-vs{font-size:24px}.pairing-results.sequential{display:block;max-width:900px}.pairing-results.sequential>article:only-child{max-width:none}@media(max-width:650px){.pairing-results b{font-size:30px}.pairing-results article>div{gap:22px}.pairing-results article{padding:24px 14px}}
+.pairing-results:not(.second-round):not(:has(article:nth-child(1):last-child)){max-width:900px}.pairing-results article{min-height:150px;padding:30px;box-sizing:border-box}.pairing-results article>div{min-height:85px;justify-content:center;gap:50px}.pairing-results b{font-size:46px}.pairing-results article>small{text-align:center;font-size:16px}.pairing-results.many:has(.rolling),.pairing-results.many:has(~footer .start-lottery){display:block}.pairing-vs{font-size:24px}.pairing-results.sequential{display:block;max-width:900px}.pairing-results.sequential>article:only-child{max-width:none}@media(max-width:650px){.pairing-results b{font-size:30px}.pairing-results article>div{gap:22px}.pairing-results article{padding:24px 14px}}
 </style>
 
 <style scoped>
@@ -97,3 +97,24 @@ defineExpose({reveal})
 </style>
 
 <style scoped>.lineup-captain{margin-left:8px;font-size:11px;font-weight:400;color:#91bfdc;border:1px solid #5d88a65c;border-radius:4px;padding:1px 5px;vertical-align:middle;white-space:nowrap}</style>
+
+
+<style scoped>
+.pairing-results.second-round {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  max-width: none;
+  width: 100%;
+}
+.second-round article { padding: 20px 14px; }
+.second-round article > div { gap: 16px; }
+.second-round .pairing-lineups { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.second-round .lineup-player { grid-template-columns: 38px minmax(0, 1fr); gap: 4px; }
+.second-round .lineup-player strong { font-size: 15px; }
+.second-round .lineup-captain { margin-left: 4px; }
+@media (max-width: 1100px) {
+  .pairing-results.second-round { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .pairing-results.second-round { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
