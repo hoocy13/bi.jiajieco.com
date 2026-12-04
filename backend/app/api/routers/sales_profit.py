@@ -4,6 +4,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
+from app.services.quarterly_profit import quarterly_profit
 import xlsxwriter
 
 from app.api.deps import require_permission
@@ -16,6 +17,16 @@ from app.services.sales_profit import AnalysisParams, SORT_FIELDS, analyze
 
 
 router = APIRouter(prefix="/sales/profit-analysis", tags=["sales-profit"])
+
+
+@router.get("/quarterly", dependencies=[Depends(require_permission("sales.profit.view"))])
+def quarterly_review(
+    year: int = Query(2026, ge=2000, le=2099),
+    quarter: int = Query(3, ge=1, le=4),
+    ods: Session = Depends(get_ods_db),
+    admin: Session = Depends(get_db),
+) -> dict:
+    return ok(quarterly_profit(ods, current_prices(admin), year, quarter))
 
 
 @router.get('/monthly-review', dependencies=[Depends(require_permission('sales.profit.view'))])

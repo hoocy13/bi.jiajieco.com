@@ -14,6 +14,10 @@ export function getSalesProfitAnalysis(params = {}) {
   return http.get('/sales/profit-analysis', { params: queryParams(params) })
 }
 
+export function getQuarterlyProfit() {
+  return http.get('/sales/profit-analysis/quarterly', { params: { year: 2026, quarter: 3 } })
+}
+
 export function exportSalesProfitAnalysis(params = {}) {
   return http.get('/sales/profit-analysis/export', { params: queryParams(params), responseType: 'blob' })
 }

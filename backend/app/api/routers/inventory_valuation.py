@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
@@ -48,6 +49,64 @@ def current_prices(db: Session) -> dict[str, CoreCostPriceRevision]:
     return price_states(db)[0]
 
 
+VALUATION_TYPES = ("正装", "小样")
+PLATFORM_BRANDS = {"兰蔻": "兰蔻/LANCOME", "YSL": "圣罗兰/YSL", "资生堂": "资生堂/SHISEIDO",
+                   "赫莲娜": "赫莲娜/HR", "植村秀": "植村秀/shu uemura"}
+
+
+def has_platform_inventory(ods: Session) -> bool:
+    return bool(ods.execute(text("""
+        SELECT 1 FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '抖音货品库存'
+    """)).scalar())
+
+
+def current_platform_valuation(ods, brands, kinds, prices, inventory_day, keyword, *, latest_platform=False):
+    if len(brands) != 1 or brands[0] not in PLATFORM_BRANDS or not (inventory_day or latest_platform) or not has_platform_inventory(ods):
+        return None
+    brand = brands[0]
+    records = ods.execute(text("""
+        SELECT TRIM(p.`货品条码`) AS barcode, p.`良品在库` AS quantity,
+               p.`采集时间` AS captured_at,
+               EXISTS (SELECT 1 FROM `分仓库查询` j WHERE TRIM(j.`仓库`) = TRIM(p.`仓库名称`)) AS overlaps
+        FROM `抖音货品库存` p
+        WHERE TRIM(p.`品牌名称`) IN (:brand, :platform_brand)
+          AND p.`仓分组` = '直营仓'
+          AND TRIM(p.`经营模式`) = '寄售' AND p.`良品在库` > 0
+    """), {"brand": brand, "platform_brand": PLATFORM_BRANDS[brand]}).mappings().all()
+    if not records:
+        return None
+    captured_day = max(row["captured_at"].date() for row in records)
+    if latest_platform:
+        records = [row for row in records if row["captured_at"].date() == captured_day]
+    elif any(row["captured_at"].date() != inventory_day for row in records):
+        return {"date": captured_day, "status": "date_mismatch"}
+    by_barcode = defaultdict(list)
+    for item in load_catalog(ods).values():
+        if item["brand"] == brand and item["barcode"] and " / " not in item["barcode"]:
+            by_barcode[item["barcode"]].append(item)
+    amount = Decimal(0)
+    excluded_units = 0
+    search = keyword.strip().casefold()
+    for row in records:
+        quantity = int(row["quantity"])
+        matches = by_barcode.get(row["barcode"], [])
+        if row["overlaps"] or len(matches) != 1 or not matches[0]["product_type"] or " / " in matches[0]["product_type"]:
+            excluded_units += quantity
+            continue
+        item = matches[0]
+        if item["product_type"] not in kinds:
+            continue
+        if search and not any(search in item[field].casefold() for field in ("product_code", "product_name", "barcode")):
+            continue
+        revision = prices.get(item["product_code"])
+        if not revision or revision.price <= 0 or (revision.barcode and row["barcode"] not in revision.barcode.split(" / ")):
+            excluded_units += quantity
+            continue
+        amount += quantity * revision.price
+    return {"date": captured_day, "status": "ready", "amount": amount, "excluded_units": excluded_units}
+
+
 def price_data(revision: CoreCostPriceRevision) -> dict:
     return {
         "id": revision.id,
@@ -87,6 +146,7 @@ def valuation(
     page_size: int = Query(50, ge=10, le=100),
     ods: Session = Depends(get_ods_db),
     admin: Session = Depends(get_db),
+    latest_platform: bool = False,
 ) -> dict:
     filters = []
     params: dict = {}
@@ -160,10 +220,18 @@ def valuation(
                 bucket["amount"] += row[f"{key}_amount"]
     for bucket in metrics.values():
         bucket["amount"] = round(bucket["amount"], 2)
+    kinds = {value.strip() for value in product_type or [] if value.strip() and value.strip() != "__all__"}
+    platform = current_platform_valuation(
+        ods, brands, kinds or set(VALUATION_TYPES), prices, latest.date() if latest else None,
+        keyword, latest_platform=True,
+    ) if scope == "total" and latest_platform else None
     return ok({
         "metrics": metrics,
         "stock": sum(row["stock"] for row in rows),
         "available_stock": sum(row["available_stock"] for row in rows),
+        "available_core_amount": round(sum(row["available_stock"] * row["core_price"] for row in rows
+                                           if row["core_price"] is not None), 2),
+        "platform_valuation": platform,
         "updated_at": latest.isoformat() if latest else None,
         "pagination": {"page": page, "page_size": page_size, "total": len(rows)},
         "rows": rows[(page - 1) * page_size:page * page_size],

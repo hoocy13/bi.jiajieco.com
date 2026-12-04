@@ -65,6 +65,7 @@ const routes = [
       { path: 'sales/brand-analysis/:brand', component: BrandChannelAnalysis, meta: { title: '品牌销售分析', permission: 'sales.view' } },
       { path: 'sales/channel-analysis', component: ChannelAnalysis, meta: { title: '渠道分析', permission: 'sales.view' } },
       { path: 'sales/customer-analysis', component: CustomerAnalysis, meta: { title: '客户分析', permission: 'sales.view' } },
+      { path: 'finance/overview', component: () => import('../views/data/FinanceOverview.vue'), meta: { title: '财务总览', permissionsAny: ['inventory.view', 'sales.profit.view'] } },
       { path: 'sales/profit-analysis', component: SalesProfitAnalysis, meta: { title: '销售毛利与价格分析', permission: 'sales.profit.view' } },
                     { path: 'inventory', redirect: '/inventory/overview' },
       { path: 'inventory/overview', component: InventoryOverview, meta: { title: '库存概览', permission: 'inventory.view' } },
