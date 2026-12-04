@@ -41,7 +41,7 @@ function mix(brand) {
     </template>
     <template v-else-if="section === 'inventory'">
       <template v-if="analysis.brand_flows?.brands?.length">
-        <div class="scope-tags"><span>{{ analysis.brand_flows.end_date.slice(0,7) }}</span><span>按本月净销售额降序 · 全部仓库</span></div>
+        <div class="scope-tags"><span>{{ analysis.brand_flows.end_date.slice(0,7) }}</span><span>按本月净销售额降序 · {{ analysis.brand_flows.stock_scope || '全部仓库' }}</span></div>
         <MonthlyBrandFlowFigure :flows="analysis.brand_flows" />
         <template v-if="analysis.brand_flows.brands.every(flow => flow.segments?.full_size && flow.segments?.sample)">
           <MonthlyBrandFlowFigure :flows="analysis.brand_flows" segment="full_size" figure-number="7-2" />

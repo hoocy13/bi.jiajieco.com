@@ -25,4 +25,10 @@ class OperatingAnalysisTests(unittest.TestCase):
             [dict(product_code='real',product='same',stock=2)],30)
         self.assertEqual(got['low'],[]);self.assertEqual(got['missing_code_sales_quantity'],30)
 
+    def test_restock_review_prioritizes_demand_before_zero_coverage(self):
+        got=inventory_analysis([dict(product_code='tiny',quantity=1),dict(product_code='busy',quantity=3000)],
+            [dict(product_code='tiny',stock=0),dict(product_code='busy',stock=100)],30)
+        self.assertEqual([r['product_code'] for r in got['low']],['busy','tiny'])
+        self.assertEqual(got['low'][0]['days'],1)
+
 if __name__=='__main__':unittest.main()

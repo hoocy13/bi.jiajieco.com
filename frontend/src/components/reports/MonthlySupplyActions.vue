@@ -9,7 +9,7 @@ const days = value => Number(value) > 0 && Number(value) < 0.1 ? '<0.1' : number
 <template>
   <div class="supply-actions">
     <section v-for="group in [{key:'low',title:'供货核查',action:'核对可用库存、在途及交期'},{key:'high',title:'库存消化',action:'核对效期、预留及采购计划'}]" :key="group.key">
-      <header><h3>{{ group.title }}</h3><span>{{ group.action }}</span></header>
+      <header><h3>{{ group.title }}</h3><span>{{ group.key === 'low' && review.inventory.low_selection ? review.inventory.low_selection : group.action }}</span></header>
       <div class="supply-scroll"><table><thead><tr><th>货品 / 货号</th><th>月末总库存</th><th>本月净销量</th><th>覆盖天数</th></tr></thead>
         <tbody><tr v-for="row in review[group.key]" :key="row.product_code"><td><span class="code">{{ row.product_code }}</span> {{ row.product }}</td><td>{{ number(row.stock) }}</td><td>{{ number(row.quantity) }}</td><td>{{ days(row.days) }}</td></tr>
           <tr v-if="!review[group.key].length"><td colspan="4">暂无可核实货品</td></tr></tbody>

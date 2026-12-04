@@ -57,7 +57,8 @@ def inventory_analysis(sales, stock, days):
         rows.append(dict(product_code=code, product=names[code], stock=float(units),
                          quantity=float(quantity), days=float(units/quantity*days) if quantity > 0 and units >= 0 else None,
                          signal=kind))
-    low = sorted((r for r in rows if r['signal']=='库存偏少'), key=lambda r:(r['days'],-r['quantity'],r['product_code']))
+    # Among items with less than 15 days of coverage, prioritize actual demand.
+    low = sorted((r for r in rows if r['signal']=='库存偏少'), key=lambda r:(-r['quantity'],r['days'],r['product_code']))
     high = sorted((r for r in rows if r['signal'] in ('库存偏多','本月无净动销')), key=lambda r:(-r['stock'],r['product_code']))
     return dict(low=low[:5], high=high[:5], low_count=len(low), high_count=len(high),
                 exception_count=sum(r['signal'] in ('库存异常','净退货') for r in rows),
@@ -65,7 +66,7 @@ def inventory_analysis(sales, stock, days):
                 unmatched_sales_quantity=float(sum((sold[c] for c in unmatched), Decimal(0))))
 
 
-def build_operating_analysis(ads, ods, artifact, month, version):
+def build_operating_analysis(ads, ods, artifact, month, version, *, stock_warehouses=None):
     start = date.fromisoformat(month+'-01')
     end = (start.replace(day=28)+timedelta(days=4)).replace(day=1)-timedelta(days=1)
     previous = (start-timedelta(days=1)).replace(day=1)
@@ -161,6 +162,8 @@ def build_operating_analysis(ads, ods, artifact, month, version):
     for brand_row in matrix:
         brand = brand_row['name']
         source = load_brand_inventory_flow_source(ods,start_date=flow_start,end_date=end,brand=brand,include_sales=False)
+        if stock_warehouses is not None:
+            source['stock'] = [row for row in source['stock'] if row['warehouse'] in stock_warehouses]
         complete_dates = {r['snapshot_date'] for r in source['batches'] if str(r['status']).upper()=='SUCCESS'}
         if not expected_dates.issubset(complete_dates):
             raise ValueError(f'{brand}进销存缺少成功月末快照，停止生成')
@@ -205,10 +208,17 @@ def build_operating_analysis(ads, ods, artifact, month, version):
     if not completed:
         result['inventory']=dict(available=False,reason='缺少成功的月末库存快照')
         return result
-    stock=[dict(r) for r in ods.execute(text('''
+    from sqlalchemy import bindparam
+    stock_scope = ' AND TRIM(`仓库`) IN :warehouses' if stock_warehouses is not None else ''
+    stock_query = text(f'''
         SELECT TRIM(`货品编号`) AS product_code, MAX(`货品名称`) AS product, SUM(COALESCE(`库存量`,0)) AS stock
-        FROM `历史库存` WHERE `快照日期`=:day GROUP BY TRIM(`货品编号`)
-    '''),dict(day=end)).mappings()]
+        FROM `历史库存` WHERE `快照日期`=:day{stock_scope} GROUP BY TRIM(`货品编号`)
+    ''')
+    stock_params = dict(day=end)
+    if stock_warehouses is not None:
+        stock_query = stock_query.bindparams(bindparam('warehouses', expanding=True))
+        stock_params['warehouses'] = sorted(stock_warehouses)
+    stock=[dict(r) for r in ods.execute(stock_query,stock_params).mappings()]
     frozen_inventory=artifact['snapshot']['datasets'].get('inventory_snapshots',[])
     original=next((r for r in frozen_inventory if r.get('snapshot_date')==end.isoformat()),None)
     if original is None or abs(sum((dec(r['stock']) for r in stock),Decimal(0))-dec(original['stock_quantity']))>Decimal('0.01'):
