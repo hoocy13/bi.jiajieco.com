@@ -14,8 +14,8 @@ export function getSalesProfitAnalysis(params = {}) {
   return http.get('/sales/profit-analysis', { params: queryParams(params) })
 }
 
-export function getQuarterlyProfit() {
-  return http.get('/sales/profit-analysis/quarterly', { params: { year: 2026, quarter: 3 } })
+export function getYearToDateProfit() {
+  return http.get('/sales/profit-analysis/year-to-date', { timeout: 60000 })
 }
 
 export function exportSalesProfitAnalysis(params = {}) {

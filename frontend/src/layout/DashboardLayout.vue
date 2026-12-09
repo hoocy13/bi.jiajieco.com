@@ -85,7 +85,7 @@ const menuGroups = computed(() => [
     icon: 'Wallet',
     children: [
       { path: '/sales/profit-analysis', label: '销售毛利与价格分析', permission: 'sales.profit.view' },
-      { path: '/finance/overview', label: '财务总览', permissionsAny: ['inventory.view', 'sales.profit.view'] },
+      { path: '/finance/overview', label: '库存估值与预估毛利', permissionsAny: ['inventory.view', 'sales.profit.view'] },
       { path: '/inventory/valuation', label: '库存价格估算', permission: 'inventory.view' },
     ],
   },

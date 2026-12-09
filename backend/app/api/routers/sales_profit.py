@@ -1,10 +1,10 @@
-from datetime import date
+from datetime import date, timedelta
 from io import BytesIO
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
-from app.services.quarterly_profit import quarterly_profit
+from app.services.quarterly_profit import profit_period, quarterly_profit
 import xlsxwriter
 
 from app.api.deps import require_permission
@@ -27,6 +27,14 @@ def quarterly_review(
     admin: Session = Depends(get_db),
 ) -> dict:
     return ok(quarterly_profit(ods, current_prices(admin), year, quarter))
+
+
+@router.get("/year-to-date", dependencies=[Depends(require_permission("sales.profit.view"))])
+def year_to_date_review(ods: Session = Depends(get_ods_db), admin: Session = Depends(get_db)) -> dict:
+    from app.services.monthly_profit_live import business_today
+
+    today = business_today()
+    return ok(profit_period(ods, current_prices(admin), today.replace(month=1, day=1), today + timedelta(days=1)))
 
 
 @router.get('/monthly-review', dependencies=[Depends(require_permission('sales.profit.view'))])

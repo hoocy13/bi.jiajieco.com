@@ -27,7 +27,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { BarChart, PieChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { getInventoryValuation, getPlatformStockAnalysis } from '../../api/inventory'
-import { getQuarterlyProfit, getSalesProfitAnalysis } from '../../api/salesProfit'
+import { getYearToDateProfit } from '../../api/salesProfit'
 import ThemedChart from '../../components/common/ThemedChart.vue'
 import { useAuthStore } from '../../stores/auth'
 import { useThemeStore } from '../../stores/theme'
@@ -43,9 +43,6 @@ const canSeeProfit = computed(() => auth.hasPermission('sales.profit.view'))
 const brands = ['兰蔻', 'YSL', '资生堂', '赫莲娜', '植村秀']
 const inventory = ref(null)
 const profit = ref(null)
-const quarterly = ref(null)
-const quarterlyLoading = ref(false)
-const quarterlyError = ref(false)
 const inventoryLoading = ref(false)
 const profitLoading = ref(false)
 const inventoryError = ref(false)
@@ -71,7 +68,7 @@ const inventoryDate = computed(() => {
   return dates[0] === dates.at(-1) ? dates[0] : `${dates[0]} 至 ${dates.at(-1)}`
 })
 const inventorySlices = computed(() => [
-  { name: '吉客云库存（五品牌）', value: inventory.value ? stockTotals.value.amount : null, itemStyle: { color: chartStyle.value.stock } },
+  { name: '吉客云库存估值（五品牌）', value: inventory.value ? stockTotals.value.amount : null, itemStyle: { color: chartStyle.value.stock } },
   { name: '抖音直营仓在仓库存货值', value: platform.value.amount, itemStyle: { color: theme.isDark ? '#edbc7c' : '#b77736' } },
 ])
 const canCompareInventory = computed(() => (platform.value.amount ?? 0) >= 0 &&
@@ -80,6 +77,10 @@ const showInventoryDates = computed(() => platform.value.date &&
   inventoryDate.value !== '—' && platform.value.date !== inventoryDate.value)
 const inventoryTotal = computed(() => stockTotals.value.amount + (platform.value.amount ?? 0))
 const profitSummary = computed(() => profit.value?.summary)
+const profitPeriod = computed(() => profit.value?.end_date
+  ? `${profit.value.start_date} 至 ${profit.value.end_date}`
+  : '')
+
 const platformSelected = computed(() => inventorySource.value === 'platform')
 const brandInventoryRows = computed(() => (platformSelected.value ? platform.value.brands : inventory.value || [])
   .map(row => ({ ...row, amount: Number(row.amount) }))
@@ -125,13 +126,43 @@ function distributionChart(rows, tooltip) {
   }
 }
 
-const brandInventoryChart = computed(() => distributionChart(brandInventoryRows.value, row => [
-  row.brand, `${platformSelected.value ? '在仓库存货值' : '库存核算价值'} ${money(row.amount)}`,
-  ...(platformSelected.value
-    ? []
-    : [`可用库存 ${integer.format(row.availableStock)} 件 · ${money(row.availableAmount)}`,
-      `缺核算价 ${integer.format(row.missingStock)} 件`]),
-].join('\n')))
+const brandInventorySlices = computed(() => {
+  const colors = [chartStyle.value.stock, '#b77736', '#6286a6', '#8c75a3', '#a2924e', '#778752']
+  return brandInventoryRows.value
+    .filter(row => row.amount > 0)
+    .map((row, index) => ({ ...row, color: colors[index % colors.length] }))
+})
+const brandInventoryTotal = computed(() => brandInventorySlices.value.reduce((total, row) => total + row.amount, 0))
+const inventoryDoughnutSeries = {
+  type: 'pie',
+  radius: ['62%', '88%'],
+  itemStyle: { borderRadius: 8 },
+  label: { show: false },
+}
+const brandInventoryChart = computed(() => ({
+  animation: false,
+  tooltip: {
+    trigger: 'item', renderMode: 'richText',
+    formatter: ({ dataIndex, percent }) => {
+      const row = brandInventorySlices.value[dataIndex]
+      return [
+        row.brand,
+        `${platformSelected.value ? '在仓库存货值' : '库存核算价值'} ${money(row.amount)} · ${rate(percent)}`,
+        ...(!platformSelected.value ? [
+          `可用库存 ${integer.format(row.availableStock)} 件 · ${money(row.availableAmount)}`,
+          `缺核算价 ${integer.format(row.missingStock)} 件`,
+        ] : []),
+      ].join('\n')
+    },
+  },
+  series: [{
+    ...inventoryDoughnutSeries,
+    data: brandInventorySlices.value.map(row => ({
+      name: row.brand, value: row.amount, itemStyle: { color: row.color },
+      cursor: !platformSelected.value && brands.includes(row.brand) ? 'pointer' : 'default',
+    })),
+  }],
+}))
 
 function openInventoryBrand({ name }) {
   if (!platformSelected.value && brands.includes(name)) {
@@ -144,9 +175,7 @@ const inventoryChart = computed(() => ({
   tooltip: { trigger: 'item', renderMode: 'richText', formatter: ({ name, value, percent }) =>
     `${name}\n${money(value)} · ${rate(percent)}` },
   series: [{
-    type: 'pie', radius: ['62%', '88%'],
-    itemStyle: { borderRadius: 8 },
-    label: { show: false },
+    ...inventoryDoughnutSeries,
     data: inventorySlices.value,
   }],
 }))
@@ -167,28 +196,40 @@ const profitBrands = computed(() => {
 const profitChart = computed(() => distributionChart(profitBrands.value, row =>
   [row.brand, `预估毛利 ${money(row.amount)}`, ...(row.margin == null ? [] : [`毛利率 ${rate(row.margin)}`])].join('\n')
 ))
-const quarterlyRows = computed(() => (quarterly.value?.months || [])
-  .filter(row => row.estimated_profit != null)
-  .map(row => ({ ...row, brand: `${row.month} 月`, amount: Number(row.estimated_profit) })))
-const quarterlyChart = computed(() => distributionChart(quarterlyRows.value, row => [
-  row.brand, `预估毛利 ${money(row.amount)}`, `毛利率 ${rate(row.margin_rate)}`,
-  `核算价覆盖率 ${rate(row.coverage_rate)}`, `缺价销售额 ${money(row.missing_cost_amount)}`,
-].join('\n')))
-
-async function loadQuarterly() {
-  quarterlyLoading.value = true
-  try {
-    quarterly.value = await loadOverviewData(auth.token, 'profit-2026-q3', async () => {
-      const { data } = await getQuarterlyProfit()
-      return data
-    })
-  } catch {
-    quarterlyError.value = true
-  } finally {
-    quarterlyLoading.value = false
+const monthlyRows = computed(() => (profit.value?.months || [])
+  .filter(row => row.month <= Number(profit.value?.end_date?.slice(5, 7))))
+const monthlyChart = computed(() => {
+  const colors = chartStyle.value
+  return {
+    animation: false,
+    grid: { left: 65, right: 18, top: 30, bottom: 32 },
+    xAxis: {
+      type: 'category', data: monthlyRows.value.map(row => `${row.month} 月`),
+      axisLabel: { color: colors.axis, hideOverlap: true },
+    },
+    yAxis: {
+      type: 'value', name: '万元', nameTextStyle: { color: colors.axis },
+      axisLabel: { color: colors.axis, formatter: value => wan(value, percent) },
+      splitLine: { lineStyle: { color: colors.grid } },
+    },
+    tooltip: {
+      trigger: 'axis', renderMode: 'richText',
+      formatter: ([{ dataIndex }]) => {
+        const row = monthlyRows.value[dataIndex]
+        return [`${row.month} 月`, `预估毛利 ${money(row.estimated_profit)}`,
+          `毛利率 ${rate(row.margin_rate)}`, `核算价覆盖率 ${rate(row.coverage_rate)}`].join('\n')
+      },
+    },
+    series: [{
+      type: 'bar', barMaxWidth: 36,
+      data: monthlyRows.value.map(row => ({
+        value: row.estimated_profit,
+        itemStyle: Number(row.estimated_profit) < 0 ? { color: colors.loss } : undefined,
+      })),
+      itemStyle: { color: colors.stock, borderRadius: 3 },
+    }],
   }
-}
-
+})
 
 async function loadInventory() {
   inventoryLoading.value = true
@@ -212,8 +253,8 @@ async function loadProfit() {
   profitLoading.value = true
   profitError.value = false
   try {
-    profit.value = await loadOverviewData(auth.token, 'profit', async () => {
-      const { data } = await getSalesProfitAnalysis({ range: 'month', group_by: 'brand', page_size: 10 })
+    profit.value = await loadOverviewData(auth.token, 'profit-year-to-date', async () => {
+      const { data } = await getYearToDateProfit()
       return data
     })
   } catch {
@@ -242,7 +283,6 @@ onMounted(() => {
   }
   if (canSeeProfit.value) {
     loadProfit()
-    loadQuarterly()
   }
 })
 </script>
@@ -264,7 +304,7 @@ onMounted(() => {
           <ThemedChart class="finance-chart" :option="inventoryChart" autoresize
             role="img" :aria-label="inventorySlices.map(row => `${row.name} ${money(row.value)}`).join('，')" />
           <div class="inventory-doughnut-total">
-            <span>已核算合计</span>
+            <span>库存估值合计</span>
             <strong>{{ wan(inventoryTotal) }} 万元</strong>
           </div>
         </figure>
@@ -279,11 +319,37 @@ onMounted(() => {
         </ul>
       </template>
     </section>
-    <section v-if="canSeeProfit" v-loading="profitLoading" class="panel finance-panel">
+    <section v-if="canSeeStock" v-loading="inventoryLoading" class="panel finance-panel">
       <header class="finance-heading">
-        <h2>预估毛利分布</h2>
-        <div v-if="profit" class="finance-heading-actions">
-          <span class="finance-date">销售 {{ profit.start_date }} 至 {{ profit.end_date }}</span>
+        <h2>品牌库存分布</h2>
+        <div class="inventory-source-switch" role="group" aria-label="库存来源">
+          <button type="button" :aria-pressed="!platformSelected" @click="inventorySource = 'warehouse'">吉客云</button>
+          <button type="button" :aria-pressed="platformSelected" @click="inventorySource = 'platform'">抖音直营仓</button>
+        </div>
+      </header>
+      <figure v-if="brandInventorySlices.length" class="finance-figure inventory-doughnut">
+        <ThemedChart class="finance-chart" :option="brandInventoryChart" autoresize @click="openInventoryBrand"
+          role="img" :aria-label="brandInventorySlices.map(row => `${row.brand} ${money(row.amount)}`).join('，')" />
+        <div class="inventory-doughnut-total">
+          <span>库存估值合计</span>
+          <strong>{{ wan(brandInventoryTotal) }} 万元</strong>
+        </div>
+      </figure>
+      <ul v-if="brandInventorySlices.length" class="inventory-legend finance-panel-footer" aria-label="库存品牌图例">
+        <li v-for="slice in brandInventorySlices" :key="slice.brand">
+          <i :style="{ background: slice.color }" aria-hidden="true"></i>
+          <span>{{ slice.brand }}</span>
+          <strong>{{ money(slice.amount) }}</strong>
+          <span class="finance-date">{{ rate(slice.amount / brandInventoryTotal * 100) }}</span>
+        </li>
+      </ul>
+      <el-empty v-else-if="!inventoryLoading" description="暂无库存估值" :image-size="48" />
+    </section>
+    <section v-if="canSeeProfit" v-loading="profitLoading" class="panel finance-panel finance-panel-wide">
+      <header class="finance-heading">
+        <h2>品牌预估毛利</h2>
+        <div v-if="profitPeriod" class="finance-heading-actions">
+          <span class="finance-date">{{ profitPeriod }}</span>
         </div>
       </header>
       <el-alert v-if="profitError" title="预估毛利读取失败" type="error" :closable="false" />
@@ -293,54 +359,30 @@ onMounted(() => {
             role="img" :aria-label="profitBrands.map(row => `${row.brand} ${money(row.amount)}`).join('，')" />
         </figure>
         <el-empty v-else description="该期间暂无可计算毛利的销售" :image-size="48" />
-        <div class="finance-hero finance-panel-footer">
-          <div class="profit-amount">
-            <strong>{{ money(profitSummary?.estimated_profit) }}</strong>
-            <span class="finance-rate" v-if="profitSummary?.margin_rate != null">{{ rate(profitSummary.margin_rate) }} 毛利率</span>
-          </div>
-          <div class="finance-scope" aria-label="毛利统计范围">
-            <span>线上及线下</span>
-            <span>全部品牌 · 正装、小样</span>
-            <span>已核价正向销售</span>
-          </div>
-        </div>
+        <div class="finance-scope finance-panel-footer">线上及线下 · 全品牌正装、小样</div>
       </template>
     </section>
-    <section v-if="canSeeProfit" v-loading="quarterlyLoading" class="panel finance-panel finance-panel-wide">
+    <section v-if="canSeeProfit" v-loading="profitLoading" class="panel finance-panel finance-panel-wide">
       <header class="finance-heading">
-        <h2>三季度预估毛利</h2>
-        <span class="finance-date">2026-07-01 至 2026-09-30</span>
+        <h2>本年预估毛利</h2>
+        <span v-if="profitPeriod" class="finance-date">{{ profitPeriod }}</span>
       </header>
-      <el-alert v-if="quarterlyError" title="季度毛利读取失败" type="error" :closable="false" />
-      <template v-else-if="quarterly">
+      <el-alert v-if="profitError" title="预估毛利读取失败" type="error" :closable="false" />
+      <template v-else-if="profit">
         <div class="finance-hero">
           <div class="profit-amount">
-            <strong>{{ money(quarterly.summary.estimated_profit) }}</strong>
-            <span class="finance-rate">毛利率 {{ rate(quarterly.summary.margin_rate) }}</span>
-            <span class="finance-date">核算价覆盖率 {{ rate(quarterly.summary.coverage_rate) }}</span>
+            <strong>{{ money(profitSummary.estimated_profit) }}</strong>
+            <span class="finance-rate">毛利率 {{ rate(profitSummary.margin_rate) }}</span>
+            <span class="finance-date">核算价覆盖率 {{ rate(profitSummary.coverage_rate) }}</span>
           </div>
-          <div class="finance-scope">全品牌正装、小样 · 当前核算价 · 已核价正向销售</div>
+          <div class="finance-scope">按当前核算价估算 · 正向销售</div>
         </div>
-        <figure v-if="quarterlyRows.length" class="finance-figure">
-          <ThemedChart class="finance-chart" :option="quarterlyChart" autoresize role="img"
-            :aria-label="quarterlyRows.map(row => `${row.brand} ${money(row.amount)}，覆盖率 ${rate(row.coverage_rate)}`).join('；')" />
+        <figure v-if="profitSummary.estimated_profit != null" class="finance-figure">
+          <ThemedChart class="finance-chart" :option="monthlyChart" autoresize role="img"
+            :aria-label="monthlyRows.map(row => `${row.month} 月 ${money(row.estimated_profit)}`).join('；')" />
         </figure>
         <el-empty v-else description="暂无可核算的销售" :image-size="48" />
       </template>
-    </section>
-    <section v-if="canSeeStock && (inventory || platform.amount != null)" class="panel finance-panel finance-panel-wide">
-      <header class="finance-heading">
-        <h2>品牌库存分布</h2>
-        <div class="inventory-source-switch" role="group" aria-label="库存来源">
-          <button type="button" :aria-pressed="!platformSelected" @click="inventorySource = 'warehouse'">吉客云</button>
-          <button type="button" :aria-pressed="platformSelected" @click="inventorySource = 'platform'">抖音直营仓</button>
-        </div>
-      </header>
-      <figure v-if="brandInventoryRows.length" class="finance-figure">
-        <ThemedChart class="finance-chart" :option="brandInventoryChart" autoresize @click="openInventoryBrand"
-          role="img" :aria-label="brandInventoryRows.map(row => `${row.brand} ${money(row.amount)}`).join('，')" />
-      </figure>
-      <el-empty v-else description="暂无库存估值" :image-size="48" />
     </section>
   </div>
 </template>
@@ -374,10 +416,10 @@ onMounted(() => {
 .inventory-doughnut-total { position: absolute; inset: 0; display: grid; place-content: center; gap: 4px; text-align: center; pointer-events: none; }
 .inventory-doughnut-total span { font-size: 12px; }
 .inventory-doughnut-total strong { font-size: 15px; font-variant-numeric: tabular-nums; }
-.inventory-legend { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
-.inventory-legend li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 12px; }
-.inventory-legend i { width: 17px; height: 5px; border-radius: 3px; }
-.inventory-legend strong { font-variant-numeric: tabular-nums; }
+.inventory-legend { display: grid; grid-template-columns: 17px minmax(0, max-content) max-content max-content; gap: 4px 8px; align-content: start; margin: 0; padding: 0; list-style: none; }
+.inventory-legend li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 20px; font-size: 12px; line-height: 20px; }
+.inventory-legend i { width: 17px; height: 5px; border-radius: 3px; align-self: center; }
+.inventory-legend strong, .inventory-legend .finance-date { justify-self: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (min-width: 1280px) {
   .finance-overview:has(> .finance-panel:not(.finance-panel-wide) + .finance-panel:not(.finance-panel-wide)) {
     display: grid;
