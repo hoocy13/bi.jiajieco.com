@@ -12,3 +12,5 @@ bi-deploy.tar.gz
 docs/awesome-design-md/
 outputs/
 .codex-stage-verify-*/
+
+/backend/data/platform-stock-analysis/

@@ -1,0 +1,11 @@
+services:
+  backend:
+    environment:
+      PLATFORM_STOCK_ANALYSIS_DIR: /app/platform-stock-analysis
+    volumes:
+      - type: bind
+        source: ${PLATFORM_STOCK_ANALYSIS_HOST_DIR:?Set the host directory containing Worker inventory snapshots}
+        target: /app/platform-stock-analysis
+        read_only: true
+        bind:
+          create_host_path: false

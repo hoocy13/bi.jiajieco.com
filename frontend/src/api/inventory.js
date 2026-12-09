@@ -115,3 +115,7 @@ export function getBrandInventoryTurnoverAnalysis(params = {}) {
 export function getReservationAnalysis(params = {}) {
   return http.get('/reservations/analysis', { params: inventoryParams(params) })
 }
+
+export function getPlatformStockAnalysis() {
+  return http.get("/inventory/valuation/platform-stock-analysis")
+}

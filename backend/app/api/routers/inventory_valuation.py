@@ -24,6 +24,13 @@ from app.services.core_cost_catalog import load_catalog, resolve_price, calculat
 router = APIRouter(prefix="/inventory/valuation", tags=["inventory-valuation"])
 
 
+@router.get("/platform-stock-analysis", dependencies=[Depends(require_permission("inventory.view"))])
+def platform_stock_analysis() -> dict:
+    from app.services.platform_stock_analysis import latest_snapshot
+
+    return ok(latest_snapshot())
+
+
 def price_states(db: Session) -> tuple[dict[str, CoreCostPriceRevision], dict[str, CoreCostPriceRevision]]:
     revisions = db.query(CoreCostPriceRevision).filter(
         CoreCostPriceRevision.effective_date <= date.today()
@@ -147,6 +154,7 @@ def valuation(
     ods: Session = Depends(get_ods_db),
     admin: Session = Depends(get_db),
     latest_platform: bool = False,
+    include_platform: bool = True,
 ) -> dict:
     filters = []
     params: dict = {}
@@ -224,7 +232,7 @@ def valuation(
     platform = current_platform_valuation(
         ods, brands, kinds or set(VALUATION_TYPES), prices, latest.date() if latest else None,
         keyword, latest_platform=True,
-    ) if scope == "total" and latest_platform else None
+    ) if scope == "total" and latest_platform and include_platform else None
     return ok({
         "metrics": metrics,
         "stock": sum(row["stock"] for row in rows),

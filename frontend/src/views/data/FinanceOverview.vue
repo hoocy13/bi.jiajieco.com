@@ -26,7 +26,7 @@ import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { BarChart, PieChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
-import { getInventoryValuation } from '../../api/inventory'
+import { getInventoryValuation, getPlatformStockAnalysis } from '../../api/inventory'
 import { getQuarterlyProfit, getSalesProfitAnalysis } from '../../api/salesProfit'
 import ThemedChart from '../../components/common/ThemedChart.vue'
 import { useAuthStore } from '../../stores/auth'
@@ -58,14 +58,8 @@ const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 const money = value => value == null ? '—' : currency.format(value)
 const rate = value => value == null ? '—' : `${percent.format(value)}%`
 const wan = (value, formatter = compact) => formatter.format(value / 10000)
-const platform = computed(() => {
-  const sources = (inventory.value || []).map(row => row.platform).filter(Boolean)
-  const ready = sources.filter(source => source.status === 'ready')
-  return {
-    date: sources.map(source => source.date).sort().at(-1),
-    amount: ready.length ? ready.reduce((sum, row) => sum + Number(row.amount), 0) : null,
-  }
-})
+const platform = ref({ date: null, amount: null, brands: [] })
+const platformError = ref(false)
 const stockTotals = computed(() => (inventory.value || []).reduce((totals, row) => ({
   amount: totals.amount + row.amount,
   availableAmount: totals.availableAmount + row.availableAmount,
@@ -77,8 +71,8 @@ const inventoryDate = computed(() => {
   return dates[0] === dates.at(-1) ? dates[0] : `${dates[0]} 至 ${dates.at(-1)}`
 })
 const inventorySlices = computed(() => [
-  { name: '吉客云库存', value: stockTotals.value.amount, itemStyle: { color: chartStyle.value.stock } },
-  { name: '平台送仓库存', value: platform.value.amount, itemStyle: { color: theme.isDark ? '#edbc7c' : '#b77736' } },
+  { name: '吉客云库存（五品牌）', value: inventory.value ? stockTotals.value.amount : null, itemStyle: { color: chartStyle.value.stock } },
+  { name: '抖音直营仓在仓库存货值', value: platform.value.amount, itemStyle: { color: theme.isDark ? '#edbc7c' : '#b77736' } },
 ])
 const canCompareInventory = computed(() => (platform.value.amount ?? 0) >= 0 &&
   stockTotals.value.amount >= 0 && inventoryTotal.value > 0)
@@ -87,11 +81,8 @@ const showInventoryDates = computed(() => platform.value.date &&
 const inventoryTotal = computed(() => stockTotals.value.amount + (platform.value.amount ?? 0))
 const profitSummary = computed(() => profit.value?.summary)
 const platformSelected = computed(() => inventorySource.value === 'platform')
-const brandInventoryRows = computed(() => (inventory.value || [])
-  .filter(row => !platformSelected.value || row.platform?.status === 'ready')
-  .map(row => platformSelected.value
-    ? { brand: row.brand, amount: Number(row.platform.amount), excluded: Number(row.platform.excluded_units || 0) }
-    : row)
+const brandInventoryRows = computed(() => (platformSelected.value ? platform.value.brands : inventory.value || [])
+  .map(row => ({ ...row, amount: Number(row.amount) }))
   .filter(row => Number.isFinite(row.amount) && row.amount !== 0)
   .sort((a, b) => b.amount - a.amount))
 const chartStyle = computed(() => theme.isDark
@@ -135,9 +126,9 @@ function distributionChart(rows, tooltip) {
 }
 
 const brandInventoryChart = computed(() => distributionChart(brandInventoryRows.value, row => [
-  row.brand, `库存核算价值 ${money(row.amount)}`,
+  row.brand, `${platformSelected.value ? '在仓库存货值' : '库存核算价值'} ${money(row.amount)}`,
   ...(platformSelected.value
-    ? [`待核对 ${integer.format(row.excluded)} 件`]
+    ? []
     : [`可用库存 ${integer.format(row.availableStock)} 件 · ${money(row.availableAmount)}`,
       `缺核算价 ${integer.format(row.missingStock)} 件`]),
 ].join('\n')))
@@ -205,11 +196,10 @@ async function loadInventory() {
   try {
     inventory.value = await loadOverviewData(auth.token, 'inventory', () => Promise.all(brands.map(async brand => {
       const { data } = await getInventoryValuation({ brand: [brand], scope: 'total',
-        product_type: DEFAULT_INVENTORY_PRODUCT_TYPES, page_size: 10, latest_platform: true })
+        product_type: DEFAULT_INVENTORY_PRODUCT_TYPES, page_size: 10, include_platform: false })
       return { brand, amount: Number(data.metrics.core.amount), updatedAt: data.updated_at,
         availableAmount: Number(data.available_core_amount), availableStock: Number(data.available_stock),
-        missingStock: Number(data.metrics.core.missing_stock),
-        platform: data.platform_valuation }
+        missingStock: Number(data.metrics.core.missing_stock) }
     })))
   } catch {
     inventoryError.value = true
@@ -233,8 +223,23 @@ async function loadProfit() {
   }
 }
 
+async function loadPlatform() {
+  try {
+    const snapshot = await loadOverviewData(auth.token, 'platform-stock-analysis-on-hand', async () => {
+      const { data } = await getPlatformStockAnalysis()
+      return data
+    })
+    if (snapshot?.basis === '在仓库存货值') platform.value = { ...snapshot, amount: Number(snapshot.amount) }
+  } catch {
+    platformError.value = true
+  }
+}
+
 onMounted(() => {
-  if (canSeeStock.value) loadInventory()
+  if (canSeeStock.value) {
+    loadInventory()
+    loadPlatform()
+  }
   if (canSeeProfit.value) {
     loadProfit()
     loadQuarterly()
@@ -253,7 +258,8 @@ onMounted(() => {
         </div>
       </header>
       <el-alert v-if="inventoryError" title="货品估值读取失败" type="error" :closable="false" />
-      <template v-else-if="inventory">
+      <template v-if="inventory || platform.amount != null">
+        <el-alert v-if="platformError" title="平台在仓库存货值读取失败" type="warning" :closable="false" />
         <figure v-if="canCompareInventory" class="finance-figure inventory-doughnut">
           <ThemedChart class="finance-chart" :option="inventoryChart" autoresize
             role="img" :aria-label="inventorySlices.map(row => `${row.name} ${money(row.value)}`).join('，')" />
@@ -322,7 +328,7 @@ onMounted(() => {
         <el-empty v-else description="暂无可核算的销售" :image-size="48" />
       </template>
     </section>
-    <section v-if="canSeeStock && inventory" class="panel finance-panel finance-panel-wide">
+    <section v-if="canSeeStock && (inventory || platform.amount != null)" class="panel finance-panel finance-panel-wide">
       <header class="finance-heading">
         <h2>品牌库存分布</h2>
         <div class="inventory-source-switch" role="group" aria-label="库存来源">
