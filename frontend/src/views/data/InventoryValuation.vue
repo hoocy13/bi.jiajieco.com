@@ -1,28 +1,44 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { use } from 'echarts/core'
+import { BarChart } from 'echarts/charts'
+import { CanvasRenderer } from 'echarts/renderers'
+import { GridComponent, TooltipComponent } from 'echarts/components'
+import ThemedChart from '../../components/common/ThemedChart.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '../../stores/auth'
-import WarehouseFilter from '../../components/inventory/WarehouseFilter.vue'
+import { useThemeStore } from '../../stores/theme'
 import ProductTypeFilter from '../../components/inventory/ProductTypeFilter.vue'
+import MonthEndInventoryValuation from '../../components/inventory/MonthEndInventoryValuation.vue'
 import { DEFAULT_INVENTORY_PRODUCT_TYPES } from '../../constants/inventory'
 import { inventoryQuery, productTypeParam, queryArray } from '../../utils/inventoryFilters'
 import { getInventoryWarehouses, getInventoryValuation, exportInventoryValuation, getCoreCostPrices, exportCoreCostPrices, getCoreCostHistory, saveCoreCostPrice, deleteCoreCostPrice, restoreCoreCostPrice, previewCoreCostImport, importCoreCostPrices, previewCoreCostBatch, saveCoreCostBatch } from '../../api/inventory'
 
+use([BarChart, CanvasRenderer, GridComponent, TooltipComponent])
+
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const theme = useThemeStore()
 const canManage = computed(() => auth.hasPermission('inventory.price.manage'))
-const tab = ref(route.query.tab === 'prices' && canManage.value ? 'prices' : route.query.tab === 'split' ? 'split' : 'total')
+const tab = ref(route.query.tab === 'prices' && canManage.value ? 'prices' : route.query.tab === 'month-end' ? 'month-end' : 'total')
 const loading = ref(false)
-const warehouseOptions = ref([])
+const inventoryDetailsOpen = ref(route.query.detail === '1')
 const productTypeOptions = ref([...DEFAULT_INVENTORY_PRODUCT_TYPES])
 const brandOptions = ref([])
+let priceOptionsRequest
+const valuationBrands = ['兰蔻', 'YSL', '资生堂', '赫莲娜', '植村秀']
+const valuationBrand = computed(() => filters.brands[0] || '')
+function selectValuationBrand(brand) {
+  filters.brands = brand ? [brand] : []
+  loadValuation(true)
+}
 const result = ref({ rows: [], pagination: { total: 0 }, metrics: {}, stock: 0, available_stock: 0 })
 const filters = reactive({
-  keyword: String(route.query.keyword || ''), brands: queryArray(route.query.brand),
-  warehouses: queryArray(route.query.warehouse),
-  productTypes: route.query.product_type === '__all__' ? [] : queryArray(route.query.product_type, DEFAULT_INVENTORY_PRODUCT_TYPES),
+  keyword: String(route.query.keyword || ''), brands: queryArray(route.query.brand).filter(brand => valuationBrands.includes(brand)).slice(0, 1),
+  productTypes: route.query.product_type === '__all__' ? [] : queryArray(route.query.product_type, DEFAULT_INVENTORY_PRODUCT_TYPES)
+    .filter(kind => DEFAULT_INVENTORY_PRODUCT_TYPES.includes(kind)),
   missingPrice: String(route.query.missing_price || 'all'),
   page: Number(route.query.page || 1), pageSize: Number(route.query.page_size || 50),
 })
@@ -60,14 +76,57 @@ function money(value) {
   return value == null ? '-' : Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 function mutedMoney(value) { return value == null ? '-' : money(value) }
+const totalValuation = computed(() => {
+  const platform = result.value.platform_valuation
+  return Number(metric('core').amount) + (platform?.status === 'ready' ? Number(platform.amount) : 0)
+})
 function pricedRatio(value) {
   const stock = Number(result.value.stock || 0)
   return `${(stock ? Number(value || 0) / stock * 100 : 0).toFixed(1)}%`
 }
+const brandValues = computed(() => Object.entries(result.value.brand_values || {})
+  .map(([brand, values]) => ({ brand, values, total: Object.values(values).reduce((sum, amount) => sum + amount, 0) }))
+  .filter(row => Object.values(row.values).some(amount => amount !== 0))
+  .sort((a, b) => b.total - a.total))
+const brandValueTotal = computed(() => brandValues.value.reduce((sum, row) => sum + row.total, 0))
+const chartMoney = value => money(value / 10000)
+const brandColors = computed(() => {
+  if (theme.name === 'mono') return theme.isDark ? ['#d2d2d8', '#a0a0a8'] : ['#45454b', '#85858d']
+  const { primary, secondary, pale } = theme.current
+  return theme.isDark ? [secondary, pale] : [primary, secondary]
+})
+
+const brandSummaryColors = computed(() => theme.name === 'mono'
+  ? (theme.isDark ? ['#d2d2d8', '#a0a0a8', '#76767e', '#b9b9c0', '#909098'] : ['#45454b', '#85858d', '#b2b2b9', '#65656d', '#ceced3'])
+  : [brandColors.value[0], '#b77736', '#6286a6', '#8c75a3', '#a2924e'])
+
+const brandChart = computed(() => ({
+  animation: false,
+  grid: { left: 80, right: 98, top: 14, bottom: 32 },
+  xAxis: { type: 'value', name: '万元', axisLabel: { formatter: value => Number((value / 10000).toFixed(1)).toLocaleString('zh-CN') } },
+  yAxis: { type: 'category', inverse: true, data: brandValues.value.map(row => row.brand) },
+  tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, renderMode: 'richText',
+    formatter: items => [items[0]?.name, ...items.map(({ seriesName, value }) => `${seriesName} ¥${money(value)}`)].join('\n') },
+  series: DEFAULT_INVENTORY_PRODUCT_TYPES.map((kind, index) => ({
+    type: 'bar', name: kind, stack: 'valuation', barMaxWidth: 22,
+    itemStyle: { color: brandColors.value[index] },
+    data: brandValues.value.map(row => {
+      const value = row.values[kind] ?? 0
+      const amounts = DEFAULT_INVENTORY_PRODUCT_TYPES.map(type => row.values[type] ?? 0)
+      const positive = amounts.some(amount => amount > 0)
+      const edge = amounts.findLastIndex(amount => positive ? amount > 0 : amount < 0)
+      return {
+        value,
+        label: { show: index === edge, position: positive ? 'right' : 'left', formatter: () => chartMoney(row.total) },
+      }
+    }),
+  })),
+}))
+
 function operatorName(value) { return value === 'initial-import' ? '历史导入（账号未记录）' : value }
 function integer(value) { return Number(value || 0).toLocaleString('zh-CN') }
 function resetFilters() {
-  Object.assign(filters, { keyword: '', brands: [], warehouses: [], productTypes: [...DEFAULT_INVENTORY_PRODUCT_TYPES], missingPrice: 'all', page: 1 })
+  Object.assign(filters, { keyword: '', brands: [], productTypes: [...DEFAULT_INVENTORY_PRODUCT_TYPES], missingPrice: 'all', page: 1 })
   loadValuation()
 }
 function resetPriceFilters() {
@@ -81,10 +140,13 @@ function priceParams() {
   }
 }
 function metric(key) { return result.value.metrics?.[key] || { amount: 0, priced_rows: 0, missing_rows: 0, missing_stock: 0 } }
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
+
 function syncUrl() {
-  router.replace({ query: inventoryQuery({
-    tab: tab.value, keyword: filters.keyword.trim(), brand: filters.brands,
-    warehouse: filters.warehouses, product_type: filters.productTypes.length ? filters.productTypes : '__all__',
+  return router.replace({ query: inventoryQuery({
+    tab: tab.value, detail: inventoryDetailsOpen.value ? '1' : '', keyword: filters.keyword.trim(), brand: filters.brands,
+    product_type: filters.productTypes.length ? filters.productTypes : '__all__',
     missing_price: filters.missingPrice, page: filters.page, page_size: filters.pageSize,
     price_keyword: priceFilters.keyword.trim(), price_brand: priceFilters.brands, price_source: priceFilters.source,
     price_min: priceFilters.minPrice, price_max: priceFilters.maxPrice, discount_min: priceFilters.minDiscount, discount_max: priceFilters.maxDiscount, price_product_type: priceFilters.productTypes,
@@ -93,11 +155,13 @@ function syncUrl() {
 }
 async function loadValuation(reset = false) {
   if (reset) filters.page = 1
-  syncUrl()
+  await syncUrl()
+  await nextTick()
+  if (disposed) return
   loading.value = true
   try {
     const response = await getInventoryValuation({
-      keyword: filters.keyword.trim(), brand: filters.brands, warehouse: tab.value === 'split' ? filters.warehouses : [], scope: tab.value === 'split' ? 'split' : 'total',
+      keyword: filters.keyword.trim(), brand: filters.brands, scope: 'total', dashboard: true,
       product_type: productTypeParam(filters.productTypes), missing_price: filters.missingPrice,
       page: filters.page, page_size: filters.pageSize,
     })
@@ -106,10 +170,10 @@ async function loadValuation(reset = false) {
 }
 async function exportRows() {
   const blob = await exportInventoryValuation({
-    keyword: filters.keyword.trim(), brand: filters.brands, warehouse: tab.value === 'split' ? filters.warehouses : [], scope: tab.value === 'split' ? 'split' : 'total',
+    keyword: filters.keyword.trim(), brand: filters.brands.length ? filters.brands : valuationBrands, scope: 'total',
     product_type: productTypeParam(filters.productTypes), missing_price: filters.missingPrice,
   })
-  downloadBlob(blob, `${tab.value === 'split' ? '分仓库存' : '总库存'}价格估算_${new Date().toLocaleDateString('sv-SE')}.xlsx`)
+  downloadBlob(blob, `总库存价格估算_${new Date().toLocaleDateString('sv-SE')}.xlsx`)
 }
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob)
@@ -133,10 +197,13 @@ async function loadPrices(reset = false) {
     ElMessage.warning('最低折扣不能高于最高折扣')
     return
   }
-  syncUrl()
+  await syncUrl()
+  await nextTick()
+  if (disposed) return
   loading.value = true
   try {
-    const data = (await getCoreCostPrices({ ...priceParams(), page: pricePagination.page, page_size: pricePagination.pageSize, sort_by: priceSort.prop, sort_order: priceSort.order })).data
+    const [response] = await Promise.all([getCoreCostPrices({ ...priceParams(), page: pricePagination.page, page_size: pricePagination.pageSize, sort_by: priceSort.prop, sort_order: priceSort.order }), loadPriceOptions()])
+    const data = response.data
     prices.value = data.rows
     pricePagination.total = data.pagination.total
   }
@@ -146,7 +213,7 @@ function changeTab(value) {
   if (tab.value === value) return
   tab.value = value
   filters.page = 1
-  syncUrl()
+  if (value === 'month-end') return
   if (value === 'prices') loadPrices()
   else loadValuation()
 }
@@ -243,29 +310,29 @@ async function confirmImport() {
     await Promise.all([loadPrices(), loadValuation()])
   } finally { importing.value = false }
 }
-async function loadOptions() {
-  const options = (await getInventoryWarehouses()).data
-  warehouseOptions.value = options.warehouses || []
-  productTypeOptions.value = options.product_types || [...DEFAULT_INVENTORY_PRODUCT_TYPES]
-  brandOptions.value = options.brands || []
+function loadPriceOptions() {
+  priceOptionsRequest ??= getInventoryWarehouses().then(({ data }) => {
+    productTypeOptions.value = data.product_types || [...DEFAULT_INVENTORY_PRODUCT_TYPES]
+    brandOptions.value = data.brands || []
+  }).catch(() => { priceOptionsRequest = undefined })
+  return priceOptionsRequest
 }
-onMounted(async () => {
-  await Promise.all([loadOptions(), tab.value === 'prices' ? loadPrices() : loadValuation()])
+onMounted(() => {
+  if (tab.value === 'prices') loadPrices()
+  else if (tab.value !== 'month-end') loadValuation()
 })
 </script>
 
 <template>
   <div class="page-stack inventory-valuation-page" v-loading="loading">
-    <section v-if="tab !== 'prices'" class="toolbar-panel valuation-toolbar" aria-label="库存估算筛选">
+    <section v-if="tab === 'total'" class="toolbar-panel valuation-toolbar" aria-label="库存估算筛选">
       <el-input v-model="filters.keyword" class="filter-keyword" clearable placeholder="名称 / 编号 / 条码" aria-label="商品信息" @keyup.enter="loadValuation(true)" />
-      <el-select v-model="filters.brands" class="filter-brand" multiple collapse-tags collapse-tags-tooltip filterable clearable placeholder="全部品牌" aria-label="品牌"><el-option v-for="brand in brandOptions" :key="brand" :label="brand" :value="brand" /></el-select>
-      <div v-if="tab === 'split'" class="filter-select" aria-label="仓库"><WarehouseFilter v-model="filters.warehouses" :options="warehouseOptions" /></div>
-      <div class="filter-select" aria-label="货品分类"><ProductTypeFilter v-model="filters.productTypes" :options="productTypeOptions" /></div>
+      <div class="filter-select" aria-label="货品分类"><ProductTypeFilter v-model="filters.productTypes" :options="DEFAULT_INVENTORY_PRODUCT_TYPES" /></div>
       <el-select v-model="filters.missingPrice" class="filter-missing" aria-label="缺价筛选"><el-option label="全部价格" value="all" /><el-option label="缺零售价" value="retail" /><el-option label="缺含税价" value="tax" /><el-option label="缺核算价" value="core" /></el-select>
       <el-button type="primary" :icon="'Search'" @click="loadValuation(true)">查询</el-button>
       <el-tooltip content="重置筛选"><el-button :icon="'RefreshLeft'" circle aria-label="重置筛选" @click="resetFilters" /></el-tooltip>
     </section>
-    <section v-else class="toolbar-panel valuation-toolbar price-toolbar" aria-label="核算价筛选">
+    <section v-else-if="tab === 'prices'" class="toolbar-panel valuation-toolbar price-toolbar" aria-label="核算价筛选">
       <el-input v-model="priceFilters.keyword" class="filter-keyword" clearable placeholder="条码 / 编号 / 名称" aria-label="条码编号或名称" @keyup.enter="loadPrices(true)" />
       <el-select v-model="priceFilters.brands" class="filter-brand" multiple collapse-tags collapse-tags-tooltip clearable filterable placeholder="全部品牌" aria-label="核算价品牌"><el-option v-for="brand in brandOptions" :key="brand" :label="brand" :value="brand" /></el-select>
       <el-select v-model="priceFilters.productTypes" class="filter-select" multiple clearable collapse-tags placeholder="全部分类" aria-label="核算价分类"><el-option v-for="value in productTypeOptions" :key="value" :label="value" :value="value" /></el-select>
@@ -281,38 +348,72 @@ onMounted(async () => {
       <el-tooltip content="重置筛选"><el-button :icon="'RefreshLeft'" circle aria-label="重置筛选" @click="resetPriceFilters" /></el-tooltip>
     </section>
     <section class="valuation-hero" :class="{ 'valuation-hero--compact': tab === 'prices' }">
-      <div class="valuation-hero-title"><span>INVENTORY VALUATION</span><h1>库存价格估算</h1><p v-if="tab !== 'prices'">{{ tab === 'split' ? '分仓库查询' : '总库存查询' }} · 估值按库存数量计算</p></div>
+      <div class="valuation-hero-title"><span>INVENTORY VALUATION</span><h1>库存价格估算</h1></div>
       <div class="valuation-hero-side">
         <nav class="valuation-pages" aria-label="库存价格页面">
           <button type="button" :class="{ active: tab === 'total' }" @click="changeTab('total')">总库存估算</button>
-          <button type="button" :class="{ active: tab === 'split' }" @click="changeTab('split')">分仓库存估算</button>
+          <button type="button" :class="{ active: tab === 'month-end' }" @click="changeTab('month-end')">月末库存核算</button>
           <button v-if="canManage" type="button" :class="{ active: tab === 'prices' }" @click="changeTab('prices')">核算价维护</button>
         </nav>
-        <span v-if="tab !== 'prices'">库存更新时间 {{ result.updated_at || '暂无' }}</span><span v-else>零售价、含税价直接读取库存快照</span>
+        <span v-if="tab === 'total'">库存更新时间 {{ result.updated_at?.slice(0, 10) || '暂无' }}</span><span v-else-if="tab === 'prices'">零售价、含税价直接读取库存快照</span>
       </div>
     </section>
-    <template v-if="tab !== 'prices'">
-        <div class="valuation-summary">
-          <div class="valuation-summary-item"><span>库存数量</span><strong>{{ integer(result.stock) }} <em>件</em></strong></div>
-          <div class="valuation-summary-item"><span>可用库存</span><strong>{{ integer(result.available_stock) }} <em>件</em></strong></div>
-          <div v-for="[key, label] in [['retail', '零售价估值'], ['tax', '含税价估值'], ['core', '核算价估值']]" :key="key" class="valuation-summary-item" :class="{ 'valuation-summary-item--accent': key === 'core' }">
-            <span>{{ label }}</span><strong>¥{{ money(metric(key).amount) }}</strong><small>已定价库存 {{ integer(metric(key).priced_stock) }} 件 · 覆盖 {{ pricedRatio(metric(key).priced_stock) }}<br>缺价库存 {{ integer(metric(key).missing_stock) }} 件</small>
+    <MonthEndInventoryValuation v-if="tab === 'month-end'" :brands="valuationBrands" :download="downloadBlob" />
+    <template v-else-if="tab !== 'prices'">
+        <nav class="brand-tabs" aria-label="库存价值品牌">
+          <button type="button" :aria-pressed="!valuationBrand" @click="selectValuationBrand('')">全部品牌</button>
+          <button v-for="brand in valuationBrands" :key="brand" type="button"
+            :aria-pressed="valuationBrand === brand" @click="selectValuationBrand(brand)">{{ brand }}</button>
+        </nav>
+        <section class="panel valuation-summary-item" aria-labelledby="inventory-valuation-total">
+          <h2 id="inventory-valuation-total">总库存核算价值</h2>
+          <strong>{{ result.updated_at ? money(totalValuation / 10000) + ' 万元' : '—' }}</strong>
+          <small>核算价覆盖率 {{ result.stock ? pricedRatio(metric('core').priced_stock) : '—' }}</small>
+        </section>
+        <section class="panel valuation-chart-panel">
+          <header><h2>品牌与分类货值</h2><span>吉客云</span></header>
+          <div class="valuation-chart-legend">
+            <span v-for="(kind, index) in DEFAULT_INVENTORY_PRODUCT_TYPES" :key="kind">
+              <i :style="{ background: brandColors[index] }"></i>{{ kind }}
+            </span>
           </div>
-        </div>
+          <ThemedChart v-if="brandValues.length" class="valuation-chart" :option="brandChart" autoresize
+            role="img" :aria-label="brandValues.map(row => `${row.brand} ${chartMoney(row.total)} 万元`).join('，')"
+            @click="({ name }) => selectValuationBrand(name)" />
+          <el-empty v-else description="暂无分类估值" :image-size="36" />
+          <ul v-if="brandValues.length" class="valuation-brand-summary" aria-label="品牌货值与占比">
+            <li v-for="(row, index) in brandValues" :key="row.brand">
+              <i :style="{ background: brandSummaryColors[index] }" aria-hidden="true"></i>
+              <span>{{ row.brand }}</span>
+              <strong>¥{{ money(row.total) }}</strong>
+              <small>{{ brandValueTotal ? (row.total / brandValueTotal * 100).toFixed(1) + '%' : '—' }}</small>
+            </li>
+          </ul>
+        </section>
         <section class="panel inventory-detail-table-panel">
-          <header class="valuation-panel-header"><div class="valuation-panel-heading"><h2>{{ tab === 'total' ? '总库存' : '分仓库存' }}价格明细<span class="panel-source">{{ integer(result.pagination.total) }} 行</span></h2></div><el-button v-if="auth.hasPermission('data.export')" :icon="'Download'" @click="exportRows">导出 Excel</el-button></header>
+          <header class="valuation-panel-header">
+            <div class="valuation-panel-heading"><h2 class="valuation-detail-title">{{ tab === 'total' ? '总库存' : '分仓库存' }}价格明细<span class="panel-source">{{ integer(result.pagination.total) }} 行</span></h2></div>
+            <div class="header-actions valuation-detail-actions">
+              <el-button v-if="auth.hasPermission('data.export')" :icon="'Download'" @click="exportRows">导出 Excel</el-button>
+              <el-button :icon="inventoryDetailsOpen ? 'ArrowUp' : 'ArrowDown'" :aria-expanded="inventoryDetailsOpen"
+                aria-controls="inventory-valuation-details" @click="inventoryDetailsOpen = !inventoryDetailsOpen">
+                {{ inventoryDetailsOpen ? '收起明细' : '展开明细' }}
+              </el-button>
+            </div>
+          </header>
+          <div v-if="inventoryDetailsOpen" id="inventory-valuation-details">
           <el-table :data="result.rows" height="720" stripe>
             <el-table-column prop="product_code" label="货品编号" width="145" show-overflow-tooltip />
             <el-table-column prop="product_name" label="货品名称" min-width="260" show-overflow-tooltip />
             <el-table-column prop="brand" label="品牌" width="120" show-overflow-tooltip />
             <el-table-column prop="product_type" label="分类" width="90" />
-            <el-table-column v-if="tab === 'split'" prop="warehouse" label="仓库" width="150" show-overflow-tooltip />
             <el-table-column prop="stock" label="库存数量" width="115" sortable align="right"><template #default="{ row }"><span class="emphasized-value">{{ integer(row.stock) }}</span></template></el-table-column>
             <el-table-column prop="available_stock" label="可用库存" width="115" sortable align="right"><template #default="{ row }">{{ integer(row.available_stock) }}</template></el-table-column>
             <el-table-column v-for="[key, label] in [['retail', '零售价'], ['tax', '含税价'], ['core', '核算价']]" :key="key" :prop="`${key}_price`" :label="label" width="130" sortable align="right"><template #default="{ row }"><span :class="{ 'missing-value': row[`${key}_price`] == null }">{{ mutedMoney(row[`${key}_price`]) }}</span></template></el-table-column>
-            <el-table-column v-for="[key, label] in [['retail', '零售价估值'], ['tax', '含税价估值'], ['core', '核算价估值']]" :key="key" :prop="`${key}_amount`" :label="label" width="155" sortable align="right"><template #default="{ row }"><span :class="{ 'missing-value': row[`${key}_amount`] == null, 'emphasized-value': key === 'tax' && row[`${key}_amount`] != null }">{{ mutedMoney(row[`${key}_amount`]) }}</span></template></el-table-column>
+            <el-table-column v-for="[key, label] in [['retail', '零售价估值'], ['tax', '含税价估值'], ['core', '核算价估值']]" :key="key" :prop="`${key}_amount`" :label="label" width="155" sortable align="right"><template #default="{ row }"><span :class="{ 'missing-value': row[`${key}_amount`] == null, 'emphasized-value': key === 'core' && row[`${key}_amount`] != null }">{{ mutedMoney(row[`${key}_amount`]) }}</span></template></el-table-column>
           </el-table>
           <div class="table-footer"><el-pagination background layout="total, sizes, prev, pager, next" :total="result.pagination.total" :current-page="filters.page" :page-size="filters.pageSize" :page-sizes="[20, 50, 100]" @current-change="value => { filters.page = value; loadValuation() }" @size-change="value => { filters.pageSize = value; loadValuation(true) }" /></div>
+          </div>
         </section>
     </template>
     <template v-else-if="canManage">
@@ -380,29 +481,56 @@ onMounted(async () => {
 .valuation-pages button { border: 0; border-radius: 3px; padding: 6px 10px; background: transparent; color: var(--el-text-color-secondary); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .valuation-pages button.active { background: var(--el-bg-color); color: var(--theme-primary, #4f8b3c); box-shadow: 0 1px 3px rgb(0 0 0 / 8%); }
 .valuation-pages button:focus-visible { outline: 2px solid var(--theme-primary, #4f8b3c); outline-offset: 2px; }
-.valuation-summary { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
-.valuation-summary-item { border: 1px solid var(--el-border-color-light); border-top: 2px solid var(--theme-primary, #4f8b3c); border-radius: 5px; padding: 14px; background: var(--el-bg-color); display: flex; flex-direction: column; gap: 7px; min-width: 0; min-height: 108px; }
-.valuation-summary-item span { color: var(--el-text-color-secondary); font-size: 12px; font-weight: 600; }
-.valuation-summary-item strong { font-size: 20px; line-height: 1.25; font-weight: 700; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.valuation-summary-item strong em { font-size: 11px; font-style: normal; font-weight: 400; color: var(--el-text-color-secondary); }
+
+.brand-tabs { display:flex; gap:8px; overflow-x:auto; padding:5px; border:1px solid var(--el-border-color-light); border-radius:10px; background:var(--el-bg-color); }
+.brand-tabs button { flex:1 0 76px; border:0; border-radius:7px; padding:10px 12px; background:transparent; color:var(--el-text-color-regular); cursor:pointer; font:inherit; }
+.brand-tabs button:hover { background:var(--el-fill-color-light); }
+.brand-tabs button[aria-pressed="true"] { background:var(--theme-primary, #4f8b3c); color:white; font-weight:700; }
+.valuation-chart-panel { padding: 16px; min-width: 0; }
+.valuation-chart-panel header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.valuation-chart-panel h2, .valuation-summary-item h2 { margin: 0; color: var(--el-text-color-primary); font-size: 15px; }
+.valuation-chart-panel header span, .valuation-chart-legend { color: var(--el-text-color-secondary); font-size: 12px; }
+.valuation-chart-legend { display: flex; align-items: center; gap: 14px; margin-top: 10px; min-height: 18px; }
+.valuation-chart-legend i { display: inline-block; width: 14px; height: 5px; margin-inline-end: 5px; border-radius: 3px; }
+.valuation-chart { width: 100%; height: 290px; }
+.valuation-brand-summary { display: grid; grid-template-columns: 16px minmax(0, max-content) max-content max-content; gap: 4px 9px; align-content: start; margin: 8px 0 0; padding: 12px 0 0; border-top: 1px solid var(--el-border-color-light); list-style: none; }
+.valuation-brand-summary li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 20px; font-size: 12px; }
+.valuation-brand-summary i { width: 16px; height: 5px; border-radius: 3px; background: var(--theme-primary); }
+.valuation-brand-summary strong, .valuation-brand-summary small { justify-self: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.valuation-brand-summary small { color: var(--el-text-color-secondary); font-size: inherit; }
+.valuation-summary-item { padding: 16px; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.valuation-summary-item strong { color: var(--el-text-color-primary); font-size: 20px; line-height: 1.25; font-weight: 700; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .valuation-summary-item small { color: var(--el-text-color-secondary); font-size: 11px; line-height: 1.5; }
-.valuation-summary-item--accent { background: var(--theme-primary, #4f8b3c); border-color: var(--theme-primary, #4f8b3c); }
-.valuation-summary-item--accent span, .valuation-summary-item--accent strong, .valuation-summary-item--accent small { color: #fff; }
 .missing-value { color: var(--el-text-color-placeholder); }
 .emphasized-value { font-weight: 600; }
 .editor-actions { display: flex; align-items: center; gap: 8px; }
 .editor-actions-spacer { flex: 1; }
 .import-guide { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 .header-actions { display: flex; align-items: center; gap: 8px; }
+.valuation-detail-actions :deep(.el-button) {
+  --el-button-text-color: color-mix(in srgb, var(--el-text-color-secondary) 65%, var(--el-text-color-primary));
+  --el-button-bg-color: transparent;
+  --el-button-border-color: var(--el-border-color-extra-light);
+  --el-button-hover-text-color: var(--el-text-color-primary);
+  --el-button-hover-bg-color: var(--el-fill-color-light);
+  --el-button-hover-border-color: var(--el-border-color-light);
+  font-weight: 400;
+}
+.valuation-detail-actions :deep(.el-button:focus-visible) {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+
 .inventory-valuation-page .valuation-panel-header { min-height: 72px; padding: 12px 18px; align-items: center; }
 .valuation-panel-heading { min-width: 225px; }
 .inventory-valuation-page .valuation-panel-heading h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; margin: 0; color: var(--el-text-color-primary); font-size: 16px; line-height: 1.4; font-weight: 700; }
+.inventory-valuation-page .valuation-panel-heading .valuation-detail-title { color: color-mix(in srgb, var(--el-text-color-secondary) 65%, var(--el-text-color-primary)); font-weight: 500; }
 .inventory-valuation-page .valuation-panel-heading p { margin: 5px 0 0; color: var(--el-text-color-regular); font-size: 12px; line-height: 1.45; font-weight: 400; }
 .inventory-valuation-page .valuation-panel-heading .panel-source { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: inherit; font-weight: 500; vertical-align: baseline; }
 .inventory-valuation-page .inventory-detail-table-panel { min-width: 0; overflow: hidden; }
 .inventory-valuation-page .inventory-detail-table-panel > header { min-width: 0; gap: 12px; }
 .inventory-valuation-page :deep(.el-table th.el-table__cell) { background: var(--el-fill-color-light); }
-@media (max-width: 1180px) { .valuation-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
 @media (max-width: 1280px) { .inventory-valuation-page .price-panel-header { flex-wrap: wrap; } .header-actions { flex-wrap: wrap; } }
 @media (max-width: 800px) { .valuation-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) {

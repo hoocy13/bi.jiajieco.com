@@ -29,6 +29,22 @@ export function getInventoryValuation(params = {}) {
   return http.get('/inventory/valuation', { params: inventoryParams(params) })
 }
 
+export function getBrandValuationSummary() {
+  return http.get('/inventory/valuation/brand-summary')
+}
+
+export function getPlatformStockAnalysis() {
+  return http.get('/inventory/valuation/platform-stock-analysis')
+}
+
+export function getMonthEndValuation(params) {
+  return http.get('/inventory/valuation/month-end', { params: inventoryParams(params) })
+}
+
+export function exportMonthEndValuation(params) {
+  return http.get('/inventory/valuation/month-end/export', { params: inventoryParams(params), responseType: 'blob' })
+}
+
 export function exportInventoryValuation(params = {}) {
   return http.get('/inventory/valuation/export', { params: inventoryParams(params), responseType: 'blob' })
 }
@@ -114,8 +130,4 @@ export function getBrandInventoryTurnoverAnalysis(params = {}) {
 
 export function getReservationAnalysis(params = {}) {
   return http.get('/reservations/analysis', { params: inventoryParams(params) })
-}
-
-export function getPlatformStockAnalysis() {
-  return http.get("/inventory/valuation/platform-stock-analysis")
 }

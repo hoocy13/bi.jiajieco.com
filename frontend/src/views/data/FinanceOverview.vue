@@ -26,12 +26,11 @@ import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { BarChart, PieChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
-import { getInventoryValuation, getPlatformStockAnalysis } from '../../api/inventory'
+import { getBrandValuationSummary, getPlatformStockAnalysis } from '../../api/inventory'
 import { getYearToDateProfit } from '../../api/salesProfit'
 import ThemedChart from '../../components/common/ThemedChart.vue'
 import { useAuthStore } from '../../stores/auth'
 import { useThemeStore } from '../../stores/theme'
-import { DEFAULT_INVENTORY_PRODUCT_TYPES } from '../../constants/inventory'
 
 use([CanvasRenderer, BarChart, PieChart, GridComponent, TooltipComponent])
 
@@ -235,13 +234,10 @@ async function loadInventory() {
   inventoryLoading.value = true
   inventoryError.value = false
   try {
-    inventory.value = await loadOverviewData(auth.token, 'inventory', () => Promise.all(brands.map(async brand => {
-      const { data } = await getInventoryValuation({ brand: [brand], scope: 'total',
-        product_type: DEFAULT_INVENTORY_PRODUCT_TYPES, page_size: 10, include_platform: false })
-      return { brand, amount: Number(data.metrics.core.amount), updatedAt: data.updated_at,
-        availableAmount: Number(data.available_core_amount), availableStock: Number(data.available_stock),
-        missingStock: Number(data.metrics.core.missing_stock) }
-    })))
+    inventory.value = await loadOverviewData(auth.token, 'brand-inventory-summary', async () => {
+      const { data } = await getBrandValuationSummary()
+      return data.map(row => ({ ...row, amount: Number(row.amount), availableAmount: Number(row.availableAmount) }))
+    })
   } catch {
     inventoryError.value = true
   } finally {

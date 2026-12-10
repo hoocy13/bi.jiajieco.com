@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 
-def load_catalog(ods, codes: list[str] | None = None) -> dict[str, dict]:
+def load_catalog(ods, codes: list[str] | None = None, *, read_rows=None) -> dict[str, dict]:
     """Total stock is authoritative; split stock supplies otherwise absent SKUs only."""
     catalog = {}
     batches = [None] if codes is None else [codes[i:i + 500] for i in range(0, len(codes), 500)]
@@ -14,12 +14,13 @@ def load_catalog(ods, codes: list[str] | None = None) -> dict[str, dict]:
         for batch in batches:
             params = {f"code_{i}": value for i, value in enumerate(batch or [])}
             where = "WHERE `货品编号` IN (" + ",".join(f":{key}" for key in params) + ")" if batch is not None else ""
-            rows = ods.execute(text(f"""
+            statement = text(f"""
                 SELECT DISTINCT `货品编号` AS product_code, `货品名称` AS product_name,
                     `品牌` AS brand, `货品分类` AS product_type, `条码` AS barcode,
                     `零售价` AS retail_price, `含税价` AS tax_price
                 FROM `{table}` {where}
-            """), params).mappings()
+            """)
+            rows = read_rows(ods, statement, params) if read_rows else ods.execute(statement, params).mappings()
             for row in rows:
                 code = str(row["product_code"] or "").strip()
                 if code and code not in catalog:

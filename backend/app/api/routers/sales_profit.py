@@ -34,7 +34,7 @@ def year_to_date_review(ods: Session = Depends(get_ods_db), admin: Session = Dep
     from app.services.monthly_profit_live import business_today
 
     today = business_today()
-    return ok(profit_period(ods, current_prices(admin), today.replace(month=1, day=1), today + timedelta(days=1)))
+    return ok(profit_period(ods, current_prices(admin), today.replace(month=1, day=1), today + timedelta(days=1), cache=True))
 
 
 @router.get('/monthly-review', dependencies=[Depends(require_permission('sales.profit.view'))])

@@ -1,14 +1,17 @@
-from collections import defaultdict
-from datetime import date
+from collections import OrderedDict, defaultdict
+from calendar import monthrange
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
+from threading import Lock
+from time import monotonic
 from urllib.parse import quote
 from zipfile import BadZipFile
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from openpyxl import load_workbook
 import xlsxwriter
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_permission
@@ -56,9 +59,72 @@ def current_prices(db: Session) -> dict[str, CoreCostPriceRevision]:
     return price_states(db)[0]
 
 
-VALUATION_TYPES = ("正装", "小样")
+MONTH_END_BRANDS = ("兰蔻", "YSL", "资生堂", "赫莲娜", "植村秀")
+MONTH_END_TYPES = ("正装", "小样")
+MONTH_PATTERN = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
 PLATFORM_BRANDS = {"兰蔻": "兰蔻/LANCOME", "YSL": "圣罗兰/YSL", "资生堂": "资生堂/SHISEIDO",
                    "赫莲娜": "赫莲娜/HR", "植村秀": "植村秀/shu uemura"}
+
+
+_stock_reads = OrderedDict()
+_stock_reads_lock = Lock()
+_STOCK_READ_TTL = 60
+_STOCK_READ_LIMIT = 24
+_STOCK_ROWS_LIMIT = 10_000
+
+
+def _read_stock(ods, statement, params):
+    key = (ods.get_bind(), str(statement), tuple(sorted(params.items())))
+    with _stock_reads_lock:
+        cached = _stock_reads.get(key)
+        if cached and cached[0] > monotonic():
+            _stock_reads.move_to_end(key)
+            return cached[1]
+    rows = ods.execute(statement, params).mappings().all()
+    if len(rows) <= _STOCK_ROWS_LIMIT:
+        with _stock_reads_lock:
+            _stock_reads[key] = (monotonic() + _STOCK_READ_TTL, rows)
+            _stock_reads.move_to_end(key)
+            while len(_stock_reads) > _STOCK_READ_LIMIT:
+                _stock_reads.popitem(last=False)
+    return rows
+
+
+@router.get("/brand-summary")
+def brand_valuation_summary(
+    ods: Session = Depends(get_ods_db),
+    admin: Session = Depends(get_db),
+) -> dict:
+    statement = text("""
+        SELECT `品牌` AS brand, `货品编号` AS product_code,
+            SUM(COALESCE(`库存数量`, 0)) AS stock,
+            SUM(COALESCE(`可用库存`, 0)) AS available_stock,
+            MAX(`updatetime`) AS updated_at
+        FROM `总库存查询`
+        WHERE `品牌` IN :brands AND `货品分类` IN :kinds
+        GROUP BY `品牌`, `货品编号`, `零售价`, `含税价`
+    """).bindparams(bindparam("brands", expanding=True), bindparam("kinds", expanding=True))
+    rows = _read_stock(ods, statement, {"brands": MONTH_END_BRANDS, "kinds": MONTH_END_TYPES})
+    prices = current_prices(admin)
+    totals = {
+        brand: {"brand": brand, "amount": Decimal(0), "availableAmount": Decimal(0),
+                "availableStock": 0, "missingStock": 0, "updatedAt": None}
+        for brand in MONTH_END_BRANDS
+    }
+    for row in rows:
+        total = totals[row["brand"]]
+        available = int(row["available_stock"])
+        total["availableStock"] += available
+        updated_at = row["updated_at"]
+        if updated_at and (total["updatedAt"] is None or updated_at > total["updatedAt"]):
+            total["updatedAt"] = updated_at
+        revision = prices.get(str(row["product_code"] or "").strip())
+        if revision and revision.price > 0:
+            total["amount"] += int(row["stock"]) * revision.price
+            total["availableAmount"] += available * revision.price
+        else:
+            total["missingStock"] += int(row["stock"])
+    return ok(list(totals.values()))
 
 
 def has_platform_inventory(ods: Session) -> bool:
@@ -72,15 +138,17 @@ def current_platform_valuation(ods, brands, kinds, prices, inventory_day, keywor
     if len(brands) != 1 or brands[0] not in PLATFORM_BRANDS or not (inventory_day or latest_platform) or not has_platform_inventory(ods):
         return None
     brand = brands[0]
-    records = ods.execute(text("""
+    records = _read_stock(ods, text("""
         SELECT TRIM(p.`货品条码`) AS barcode, p.`良品在库` AS quantity,
                p.`采集时间` AS captured_at,
-               EXISTS (SELECT 1 FROM `分仓库查询` j WHERE TRIM(j.`仓库`) = TRIM(p.`仓库名称`)) AS overlaps
+               j.warehouse IS NOT NULL AS overlaps
         FROM `抖音货品库存` p
+        LEFT JOIN (SELECT DISTINCT TRIM(`仓库`) AS warehouse FROM `分仓库查询`) j
+          ON j.warehouse = TRIM(p.`仓库名称`)
         WHERE TRIM(p.`品牌名称`) IN (:brand, :platform_brand)
           AND p.`仓分组` = '直营仓'
           AND TRIM(p.`经营模式`) = '寄售' AND p.`良品在库` > 0
-    """), {"brand": brand, "platform_brand": PLATFORM_BRANDS[brand]}).mappings().all()
+    """), {"brand": brand, "platform_brand": PLATFORM_BRANDS[brand]})
     if not records:
         return None
     captured_day = max(row["captured_at"].date() for row in records)
@@ -89,7 +157,7 @@ def current_platform_valuation(ods, brands, kinds, prices, inventory_day, keywor
     elif any(row["captured_at"].date() != inventory_day for row in records):
         return {"date": captured_day, "status": "date_mismatch"}
     by_barcode = defaultdict(list)
-    for item in load_catalog(ods).values():
+    for item in load_catalog(ods, read_rows=_read_stock).values():
         if item["brand"] == brand and item["barcode"] and " / " not in item["barcode"]:
             by_barcode[item["barcode"]].append(item)
     amount = Decimal(0)
@@ -112,6 +180,166 @@ def current_platform_valuation(ods, brands, kinds, prices, inventory_day, keywor
             continue
         amount += quantity * revision.price
     return {"date": captured_day, "status": "ready", "amount": amount, "excluded_units": excluded_units}
+
+
+def platform_inventory_summary(ods: Session, brand: str) -> dict | None:
+    if not has_platform_inventory(ods):
+        return None
+    row = ods.execute(text("""
+        SELECT COUNT(*) AS row_count, MAX(`采集时间`) AS captured_at,
+               SUM(`总库存` - `在途库存`) AS on_hand,
+               SUM(`在途库存`) AS in_transit
+        FROM `抖音货品库存`
+        WHERE TRIM(`品牌名称`) IN (:brand, :platform_brand)
+          AND `仓分组` = '直营仓'
+    """), {"brand": brand, "platform_brand": PLATFORM_BRANDS[brand]}).mappings().one()
+    return dict(row) if row["row_count"] else None
+
+
+@router.get("/month-end")
+def month_end_valuation(
+    month: str | None = Query(None, pattern=MONTH_PATTERN),
+    brand: str = "兰蔻",
+    product_type: list[str] | None = Query(None),
+    ods: Session = Depends(get_ods_db),
+    admin: Session = Depends(get_db),
+    end_month: str | None = Query(None, pattern=MONTH_PATTERN),
+) -> dict:
+    kinds = product_type or list(MONTH_END_TYPES)
+    if brand not in MONTH_END_BRANDS or any(kind not in MONTH_END_TYPES for kind in kinds):
+        raise HTTPException(422, "请选择支持的品牌与分类")
+    today = date.today()
+    current_month = today.strftime("%Y-%m")
+    try:
+        first = date.fromisoformat(f"{month or current_month}-01")
+        last = date.fromisoformat(f"{end_month or month or current_month}-01")
+        opening = first - timedelta(days=1)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(422, "月份无效") from exc
+    if first > last or last > today:
+        raise HTTPException(422, "请选择有效的月份范围")
+    use_current = last.strftime("%Y-%m") == current_month
+    ending = last.replace(day=monthrange(last.year, last.month)[1])
+    if use_current:
+        ending = ods.execute(text("SELECT DATE(MAX(`updatetime`)) FROM `分仓库查询`")).scalar()
+        if not ending or not last <= ending <= today:
+            raise HTTPException(503, "暂无本月分仓库存快照")
+    params = {"opening": opening, "ending": ending, "brand": brand}
+    completed = ods.execute(text("""
+        SELECT DISTINCT `快照日期` FROM `历史库存快照批次`
+        WHERE `快照日期` IN (:opening, :ending) AND UPPER(`状态`) = 'SUCCESS'
+    """), params).scalars().all()
+    required = {opening} if use_current else {opening, ending}
+    if not required.issubset(set(completed)):
+        raise HTTPException(503, "所选月份缺少已完成的期初或期末快照")
+
+    active, deleted = price_states(admin)
+    by_barcode = defaultdict(list)
+    for revision in active.values():
+        barcode = (revision.barcode or "").strip()
+        if barcode and " / " not in barcode and revision.price > 0:
+            by_barcode[barcode].append(revision)
+
+    groups = {kind: {period: dict(quantity=Decimal(0), priced_units=Decimal(0), units=Decimal(0),
+                                  amount=Decimal(0), missing=0) for period in ("opening", "ending")}
+              for kind in MONTH_END_TYPES if kind in kinds}
+    items = {}
+    stock = ods.execute(text("""
+        SELECT `快照日期` AS day, TRIM(`货品编号`) AS code, TRIM(`条码`) AS barcode,
+               TRIM(`分类`) AS kind, MAX(`货品名称`) AS name, SUM(COALESCE(`库存量`,0)) AS quantity
+        FROM `历史库存` AS history
+        WHERE (`快照日期` = :opening OR (:historical_end AND `快照日期` = :ending))
+          AND TRIM(`品牌`) = :brand
+          AND TRIM(`分类`) IN ('正装','小样')
+          AND TRIM(history.`仓库`) IN (
+              SELECT DISTINCT TRIM(`仓库`) FROM `分仓库查询`
+              WHERE NULLIF(TRIM(`仓库`), '') IS NOT NULL
+          )
+        GROUP BY 1,2,3,4
+        HAVING quantity <> 0
+        ORDER BY day
+    """), {**params, "historical_end": not use_current}).mappings().all()
+    if use_current:
+        stock += ods.execute(text("""
+            SELECT CAST(:ending AS DATE) AS day, TRIM(`货品编号`) AS code, TRIM(`条码`) AS barcode,
+                   TRIM(`货品分类`) AS kind, MAX(`货品名称`) AS name,
+                   SUM(COALESCE(`库存数量`,0)) AS quantity
+            FROM `分仓库查询`
+            WHERE TRIM(`品牌`) = :brand AND TRIM(`货品分类`) IN ('正装','小样')
+              AND NULLIF(TRIM(`仓库`), '') IS NOT NULL
+            GROUP BY 1,2,3,4
+            HAVING quantity <> 0
+        """), params).mappings().all()
+    for row in stock:
+        kind, code, barcode = row["kind"], row["code"], row["barcode"]
+        if kind not in groups:
+            continue
+        period = "opening" if str(row["day"]) == opening.isoformat() else "ending"
+        qty = Decimal(str(row["quantity"]))
+        revision = active.get(code)
+        matches = by_barcode.get(barcode, [])
+        if code in deleted or (revision and revision.barcode and barcode and barcode not in revision.barcode.split(" / ")):
+            revision = None
+        elif revision is None and len(matches) == 1:
+            revision = matches[0]
+        price = revision.price if revision and revision.price > 0 else None
+        amount = qty * price if price is not None else None
+        item = items.setdefault((kind, code, barcode), dict(
+            kind=kind, code=code, barcode=barcode, name=row["name"], price=price,
+            opening_quantity=0, ending_quantity=0, opening_amount=Decimal(0), ending_amount=Decimal(0),
+        ))
+        item["name"] = row["name"] or item["name"]
+        item[f"{period}_quantity"] = qty
+        item[f"{period}_amount"] = amount
+        bucket = groups[kind][period]
+        bucket["quantity"] += qty
+        bucket["units"] += abs(qty)
+        if amount is None:
+            bucket["missing"] += 1
+        else:
+            bucket["priced_units"] += abs(qty)
+            bucket["amount"] += amount
+
+    summary = {}
+    for period in ("opening", "ending"):
+        summary[period] = totals = {
+            field: sum(group[period][field] for group in groups.values())
+            for field in ("quantity", "units", "priced_units", "amount", "missing")
+        }
+        totals["coverage"] = totals["priced_units"] / totals["units"] if totals["units"] else None
+    for item in items.values():
+        item["quantity_change"] = item["ending_quantity"] - item["opening_quantity"]
+    platform_inventory = platform_inventory_summary(ods, brand) if use_current else None
+    return ok(dict(opening_date=opening, ending_date=ending, ending_source="current" if use_current else "historical", summary=summary,
+                   platform_inventory=platform_inventory,
+                   categories=groups, rows=sorted(items.values(), key=lambda item: (-item["ending_quantity"], item["code"] or ""))))
+
+
+@router.get("/month-end/export", dependencies=[Depends(require_permission("data.export"))])
+def export_month_end_valuation(
+    month: str | None = Query(None, pattern=MONTH_PATTERN),
+    brand: str = "兰蔻",
+    product_type: list[str] | None = Query(None),
+    missing_only: bool = False,
+    ods: Session = Depends(get_ods_db),
+    admin: Session = Depends(get_db),
+    end_month: str | None = Query(None, pattern=MONTH_PATTERN),
+) -> Response:
+    data = month_end_valuation(month, brand, product_type, ods, admin, end_month)["data"]
+    output = BytesIO()
+    with xlsxwriter.Workbook(output, {"in_memory": True, "strings_to_formulas": False, "strings_to_urls": False}) as workbook:
+        sheet = workbook.add_worksheet("货品明细")
+        sheet.write_row(0, 0, ["期初快照", data["opening_date"].isoformat(), "期末快照", data["ending_date"].isoformat()])
+        sheet.freeze_panes(2, 0)
+        sheet.write_row(1, 0, ["货品编号", "条码", "货品名称", "分类", "期初数量", "期末数量",
+                               "数量变动", "核算单价", "期初估值", "期末估值"])
+        fields = ("code", "barcode", "name", "kind", "opening_quantity", "ending_quantity",
+                  "quantity_change", "price", "opening_amount", "ending_amount")
+        rows = [item for item in data["rows"] if not missing_only or item["ending_amount"] is None]
+        for index, item in enumerate(rows, 2):
+            sheet.write_row(index, 0, [item[field] for field in fields])
+    return Response(output.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(f'{data["ending_date"]}-{brand}-库存核算.xlsx')}"})
 
 
 def price_data(revision: CoreCostPriceRevision) -> dict:
@@ -155,6 +383,7 @@ def valuation(
     admin: Session = Depends(get_db),
     latest_platform: bool = False,
     include_platform: bool = True,
+    dashboard: bool = False,
 ) -> dict:
     filters = []
     params: dict = {}
@@ -162,14 +391,20 @@ def valuation(
         filters.append("(`货品编号` LIKE :keyword OR `货品名称` LIKE :keyword OR `条码` LIKE :keyword)")
         params["keyword"] = f"%{keyword.strip()}%"
     brands = sorted({value.strip() for value in brand or [] if value.strip()})
-    if brands:
+    query_brands = MONTH_END_BRANDS if dashboard else brands
+    if query_brands:
         keys = []
-        for index, value in enumerate(brands):
+        for index, value in enumerate(query_brands):
             param = f"brand_{index}"
             params[param] = value
             keys.append(f":{param}")
         filters.append(f"`品牌` IN ({', '.join(keys)})")
-    for field, values, key in (("仓库", warehouse if scope == "split" else None, "warehouse"), ("货品分类", product_type, "type")):
+    kinds = {value.strip() for value in product_type or []}
+    if not kinds or "__all__" in kinds:
+        kinds = set(MONTH_END_TYPES)
+    if kinds.difference(MONTH_END_TYPES):
+        raise HTTPException(422, "库存价格估算仅支持正装和小样")
+    for field, values, key in (("仓库", warehouse if scope == "split" else None, "warehouse"), ("货品分类", kinds, "type")):
         values = sorted({value.strip() for value in values or [] if value.strip() and value != "__all__"})
         if values:
             keys = []
@@ -182,7 +417,9 @@ def valuation(
     source_table = "总库存查询" if scope == "total" else "分仓库查询"
     warehouse_column = "MAX(`仓库`)" if scope == "total" else "`仓库`"
     group_columns = "`货品编号`, `零售价`, `含税价`" if scope == "total" else "`货品编号`, `仓库`, `零售价`, `含税价`"
-    stock_rows = ods.execute(text(f"""
+    if dashboard:
+        group_columns += ", `品牌`, `货品分类`"
+    stock_rows = _read_stock(ods, text(f"""
         SELECT `货品编号` AS product_code, MAX(`货品名称`) AS product_name,
           MAX(`品牌`) AS brand, {warehouse_column} AS warehouse, MAX(`货品分类`) AS product_type,
           SUM(COALESCE(`库存数量`, 0)) AS stock,
@@ -192,10 +429,11 @@ def valuation(
         FROM `{source_table}` WHERE {where}
         GROUP BY {group_columns}
         ORDER BY stock DESC, product_code, warehouse
-    """), params).mappings().all()
+    """), params)
     prices = current_prices(admin)
     rows = []
     latest = None
+    brand_values = defaultdict(lambda: defaultdict(float))
     for row in stock_rows:
         sku = str(row["product_code"] or "").strip()
         stock = int(row["stock"] or 0)
@@ -211,14 +449,22 @@ def valuation(
             valid = value is not None and Decimal(str(value)) > 0
             item[f"{key}_price"] = float(value) if valid else None
             item[f"{key}_amount"] = round(stock * float(value), 2) if valid else None
+        if dashboard:
+            brand_values[row["brand"]][row["product_type"]] += item["core_amount"] or 0
+            if brands and row["brand"] not in brands:
+                continue
         if row["updated_at"] and (latest is None or row["updated_at"] > latest):
             latest = row["updated_at"]
         rows.append(item)
-    if missing_price != "all":
-        rows = [row for row in rows if row[f"{missing_price}_price"] is None]
     metrics = {key: {"amount": 0.0, "priced_stock": 0, "missing_stock": 0, "priced_rows": 0, "missing_rows": 0}
                for key in ("retail", "tax", "core")}
+    categories = {}
     for row in rows:
+        group = categories.setdefault(row["product_type"] or "未分类", dict(stock=0, priced_stock=0, amount=0))
+        group["stock"] += row["stock"]
+        if row["core_price"] is not None:
+            group["priced_stock"] += row["stock"]
+            group["amount"] += row["core_amount"]
         for key in metrics:
             valid = row[f"{key}_price"] is not None
             bucket = metrics[key]
@@ -228,18 +474,47 @@ def valuation(
                 bucket["amount"] += row[f"{key}_amount"]
     for bucket in metrics.values():
         bucket["amount"] = round(bucket["amount"], 2)
-    kinds = {value.strip() for value in product_type or [] if value.strip() and value.strip() != "__all__"}
+    stock = sum(row["stock"] for row in rows)
+    available_stock = sum(row["available_stock"] for row in rows)
+    available_core_amount = round(sum(row["available_stock"] * row["core_price"] for row in rows if row["core_price"] is not None), 2)
     platform = current_platform_valuation(
-        ods, brands, kinds or set(VALUATION_TYPES), prices, latest.date() if latest else None,
-        keyword, latest_platform=True,
-    ) if scope == "total" and latest_platform and include_platform else None
+        ods, brands, kinds, prices, latest.date() if latest else None, keyword, latest_platform=latest_platform
+    ) if scope == "total" and include_platform else None
+    if dashboard and scope == "total" and include_platform and len(brands) != 1:
+        contributions = [current_platform_valuation(
+            ods, [brand_name], kinds, prices, latest.date() if latest else None,
+            keyword, latest_platform=latest_platform,
+        ) for brand_name in (brands or MONTH_END_BRANDS)]
+        ready = [part for part in contributions if part and part["status"] == "ready"]
+        if ready:
+            platform = {"status": "ready", "amount": sum(part["amount"] for part in ready)}
+    if missing_price != "all":
+        rows = [row for row in rows if row[f"{missing_price}_price"] is None]
+    charts = {}
+    if dashboard:
+        products = {}
+        for row in rows:
+            if not row["product_code"] or row["core_amount"] is None:
+                continue
+            key = (row["product_code"], row["brand"])
+            product = products.setdefault(key, {
+                "code": row["product_code"], "name": row["product_name"], "brand": row["brand"], "amount": 0,
+            })
+            product["amount"] += row["core_amount"]
+        ranked = sorted((item for item in products.values() if item["amount"] > 0),
+                        key=lambda item: (-item["amount"], item["code"]))[:10]
+        positive_value = sum(item["amount"] for item in products.values() if item["amount"] > 0)
+        charts = {"brand_values": brand_values, "top_products": ranked,
+                  "top_share": sum(item["amount"] for item in ranked) / positive_value * 100 if positive_value else None}
+    rows.sort(key=lambda row: (-row["stock"], row["product_code"]))
     return ok({
+        **charts,
         "metrics": metrics,
-        "stock": sum(row["stock"] for row in rows),
-        "available_stock": sum(row["available_stock"] for row in rows),
-        "available_core_amount": round(sum(row["available_stock"] * row["core_price"] for row in rows
-                                           if row["core_price"] is not None), 2),
+        "stock": stock,
+        "available_stock": available_stock,
+        "available_core_amount": available_core_amount,
         "platform_valuation": platform,
+        "categories": categories,
         "updated_at": latest.isoformat() if latest else None,
         "pagination": {"page": page, "page_size": page_size, "total": len(rows)},
         "rows": rows[(page - 1) * page_size:page * page_size],
