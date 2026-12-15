@@ -14,22 +14,6 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Build archive
-        run: |
-          tar \
-            --exclude=.git \
-            --exclude=.github \
-            --exclude=frontend/node_modules \
-            --exclude=frontend/dist \
-            --exclude=backend/.venv \
-            --exclude=backend/__pycache__ \
-            --exclude=backend/*.db \
-            --exclude=backend/.env \
-            -czf "$RUNNER_TEMP/bi-deploy.tar.gz" .
-
       - name: Configure SSH
         env:
           DEPLOY_KEY: ${{ secrets.TENCENT_SSH_KEY }}
@@ -40,31 +24,30 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
 
-      - name: Upload archive
-        env:
-          DEPLOY_HOST: ${{ secrets.TENCENT_HOST }}
-          DEPLOY_USER: ${{ secrets.TENCENT_USER }}
-        run: |
-          scp -i ~/.ssh/deploy_key "$RUNNER_TEMP/bi-deploy.tar.gz" "$DEPLOY_USER@$DEPLOY_HOST:/root/bi-deploy.tar.gz"
-
       - name: Deploy on server
         env:
           DEPLOY_HOST: ${{ secrets.TENCENT_HOST }}
           DEPLOY_USER: ${{ secrets.TENCENT_USER }}
+          DEPLOY_SHA: ${{ github.sha }}
         run: |
+          [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]
           ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=20 \
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
-            "bash -s" <<'REMOTE'
+            "bash -s -- $DEPLOY_SHA" <<'REMOTE'
           set -e
 
           APP_DIR="/www/wwwroot/bi.jiajieco.com"
-          ARCHIVE="/root/bi-deploy.tar.gz"
-          # Share the publisher lock before replacing files or containers.
-          exec 8>/var/lock/bi-sales-ads.lock
-          if ! flock -n 8; then
-            echo "ADS build is active; deployment stopped before changing production. Retry after publication completes."
-            exit 1
+          SHA="$1"
+          REPO_CACHE="/root/bi-deploy.git"
+          export GIT_TERMINAL_PROMPT=0
+          if [ ! -f "$REPO_CACHE/HEAD" ]; then
+            git init --bare "$REPO_CACHE"
           fi
+          echo "Fetching deployment commit $SHA"
+          git --git-dir="$REPO_CACHE" fetch --no-tags https://github.com/hoocy13/bi.jiajieco.com.git "$SHA"
+          test "$(git --git-dir="$REPO_CACHE" rev-parse FETCH_HEAD)" = "$SHA"
+          git --git-dir="$REPO_CACHE" update-ref refs/bi-deploy/fetched "$SHA"
+
           TS=$(date +%Y%m%d%H%M%S)
           RELEASE="/www/wwwroot/bi.jiajieco.com.release.$TS"
           BACKUP="/www/wwwroot/bi.jiajieco.com.backup.$TS"
@@ -90,7 +73,15 @@ jobs:
           trap rollback ERR
 
           mkdir -p "$RELEASE"
-          tar -xzf "$ARCHIVE" -C "$RELEASE"
+          set -o pipefail
+          git --git-dir="$REPO_CACHE" archive "$SHA" | tar -xf - -C "$RELEASE"
+
+          # Serialize production changes with ADS publication.
+          exec 8>/var/lock/bi-sales-ads.lock
+          if ! flock -w 300 8; then
+            echo "ADS publication lock remained busy. Production was not changed."
+            exit 1
+          fi
 
           if [ -f "$APP_DIR/backend/.env" ]; then
             mkdir -p "$RELEASE/backend"
@@ -125,7 +116,7 @@ jobs:
               echo "Frontend or API health check failed after retries."
               docker compose logs --tail=80 backend
               docker compose logs --tail=80 frontend
-              exit 1
+              false
             fi
 
             sleep 2
