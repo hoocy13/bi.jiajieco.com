@@ -40,6 +40,19 @@ jobs:
           SHA="$1"
           REPO_CACHE="/root/bi-deploy.git"
           export GIT_TERMINAL_PROMPT=0
+          if ! command -v git >/dev/null 2>&1; then
+            if command -v apt-get >/dev/null 2>&1; then
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git
+            elif command -v dnf >/dev/null 2>&1; then
+              dnf install -y git
+            elif command -v yum >/dev/null 2>&1; then
+              yum install -y git
+            else
+              echo "Git is required on the deployment server." >&2
+              exit 1
+            fi
+          fi
           if [ ! -f "$REPO_CACHE/HEAD" ]; then
             git init --bare "$REPO_CACHE"
           fi
