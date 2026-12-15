@@ -9,9 +9,10 @@ defineOptions({ inheritAttrs: false })
 
 const theme = useThemeStore()
 const route = useRoute()
-const props = defineProps({ option: Object })
+const props = defineProps({ option: Object, useOptionColors: Boolean })
 const option = computed(() => {
   let result = props.option
+  if (props.useOptionColors) return { ...result, backgroundColor: 'transparent' }
   if (theme.name === 'mono' && result) {
     const colors = theme.isDark ? ['#d2d2d8', '#a0a0a8', '#76767e', '#b9b9c0', '#909098'] : ['#45454b', '#85858d', '#b2b2b9', '#65656d', '#ceced3']
     const series = Array.isArray(result.series) ? result.series : result.series ? [result.series] : []

@@ -852,6 +852,23 @@ select {
   transform: translateY(1px);
 }
 
+.el-button.bi-secondary-action {
+  --el-button-text-color: var(--el-text-color-secondary);
+  --el-button-bg-color: transparent;
+  --el-button-border-color: var(--el-border-color-extra-light);
+  --el-button-hover-text-color: var(--el-text-color-regular);
+  --el-button-hover-bg-color: var(--el-fill-color-light);
+  --el-button-hover-border-color: var(--el-border-color-light);
+  --el-button-active-text-color: var(--el-text-color-regular);
+  --el-button-active-bg-color: var(--el-fill-color);
+  --el-button-active-border-color: var(--el-border-color-light);
+  font-weight: 400;
+}
+.el-button.bi-secondary-action:focus-visible {
+  outline: 2px solid var(--el-text-color-secondary);
+  outline-offset: 2px;
+}
+
 .el-button--primary {
   --el-button-bg-color: var(--accent);
   --el-button-border-color: var(--accent);

@@ -131,3 +131,7 @@ export function getBrandInventoryTurnoverAnalysis(params = {}) {
 export function getReservationAnalysis(params = {}) {
   return http.get('/reservations/analysis', { params: inventoryParams(params) })
 }
+
+export function getReservationReleaseSuggestions(params = {}) {
+  return http.get('/reservations/release-suggestions', { params: inventoryParams(params), timeout: 90000 })
+}

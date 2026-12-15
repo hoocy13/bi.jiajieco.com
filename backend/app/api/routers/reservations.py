@@ -1,18 +1,47 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, permission_codes
 from app.db.ods import get_ods_db
 from app.models.user import User
 from app.schemas.common import ok
-from app.services.reservation_cache import ReservationReads
+from app.services.reservation_cache import ReservationReads, cached
+from app.services.reservation_release import release_suggestions
 
 
 router = APIRouter(prefix="/reservations", tags=["reservations"])
+
+
+@router.get("/release-suggestions")
+def reservation_release_suggestions(
+    channel: str = Query("", max_length=50),
+    warehouse: str = Query("", max_length=100),
+    applicant: str = Query("", max_length=100),
+    keyword: str = Query("", max_length=100),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=10, le=100),
+    bucket: str = Query("", pattern="^(|expired|week|month|later|unknown)$"),
+    sort: str = Query("expires_at", pattern="^(remaining|expires_at)$"),
+    descending: bool = False,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_ods_db),
+):
+    if "inventory.view" not in permission_codes(user):
+        raise HTTPException(403, "需要库存查看权限")
+    filters = (
+        warehouse.strip(), keyword.strip(), page, page_size, bucket, sort,
+        descending, channel.strip(), applicant.strip(),
+    )
+    business_day = datetime.now(timezone(timedelta(hours=8))).date()
+    key = ("reservation-expiry", db.get_bind(), business_day, *filters)
+    try:
+        return ok(cached(key, lambda: release_suggestions(db, *filters)))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 def _number(value: object) -> float:
@@ -93,6 +122,8 @@ def reservation_analysis(
 
     params: dict[str, object] = {}
     filters = ["1 = 1"]
+    if view == "applicants":
+        filters.extend(("h.`状态` = '执行中'", "d.`剩余数量` > 0"))
     if start_date:
         filters.append("h.`申请时间` >= :start_date")
         params["start_date"] = start_date
@@ -101,7 +132,7 @@ def reservation_analysis(
         params["end_exclusive"] = end_date + timedelta(days=1)
 
     for clause in (
-        _multi_filter(statuses, column="h.`状态`", prefix="status", params=params),
+        _multi_filter(statuses if view != "applicants" else (), column="h.`状态`", prefix="status", params=params),
         _multi_filter(warehouses, column="h.`预留仓库`", prefix="warehouse", params=params),
         _multi_filter(brands, column="COALESCE(NULLIF(TRIM(d.`品牌`), ''), '未归类')", prefix="brand", params=params),
         _multi_filter(product_types, column="COALESCE(NULLIF(TRIM(d.`货品分类`), ''), '未归类')", prefix="product_type", params=params),

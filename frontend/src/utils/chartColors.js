@@ -3,6 +3,23 @@ const neutrals = new Set(['#39393d', '#333336', '#1d1d1f', '#a0a0a6', '#99999f',
 const isNeutral = color => typeof color === 'string' && neutrals.has(color.toLowerCase())
 const neutralFill = color => isNeutral(color) || (color?.colorStops?.length && color.colorStops.every(stop => isNeutral(stop.color)))
 
+export function reservationChartColors({ name, current, isDark }) {
+  const { strong, primary, secondary, pale } = current
+  const fills = name === 'mono'
+    ? (isDark ? ['#d2d2d8', '#a0a0a8', '#b9b9c0', '#76767e'] : [strong, secondary, primary, pale])
+    : (isDark ? ['#e4a470', pale, secondary, primary] : ['#b86b40', secondary, strong, primary])
+  const [expired, week, month, later] = fills
+  return {
+    expired, week, month, later,
+    unknown: isDark ? '#909098' : '#a2a9a4',
+    primary: isDark ? secondary : primary,
+    secondary: isDark ? pale : secondary,
+    text: isDark ? '#c8c8ce' : '#515158',
+    muted: isDark ? '#a1a1a6' : '#6e6e73',
+    grid: isDark ? '#35353b' : '#e4e5eb',
+  }
+}
+
 export function colorizeBars(option, path, dark) {
   if (!option?.series) return option
   const sales = path.startsWith('/sales') && path !== '/sales/overview'
