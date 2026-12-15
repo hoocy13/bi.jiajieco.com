@@ -57,7 +57,19 @@ jobs:
             git init --bare "$REPO_CACHE"
           fi
           echo "Fetching deployment commit $SHA"
-          git --git-dir="$REPO_CACHE" fetch --no-tags https://github.com/hoocy13/bi.jiajieco.com.git "$SHA"
+          fetch_options=(--no-tags)
+          if ! git --git-dir="$REPO_CACHE" show-ref --verify --quiet refs/bi-deploy/fetched; then
+            fetch_options+=(--depth=1)
+          fi
+          for attempt in 1 2 3; do
+            if git -c http.version=HTTP/1.1 --git-dir="$REPO_CACHE" fetch "${fetch_options[@]}" https://github.com/hoocy13/bi.jiajieco.com.git "$SHA"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep "$((attempt * 5))"
+          done
           test "$(git --git-dir="$REPO_CACHE" rev-parse FETCH_HEAD)" = "$SHA"
           git --git-dir="$REPO_CACHE" update-ref refs/bi-deploy/fetched "$SHA"
 
