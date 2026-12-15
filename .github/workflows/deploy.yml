@@ -57,12 +57,16 @@ jobs:
             git init --bare "$REPO_CACHE"
           fi
           echo "Fetching deployment commit $SHA"
-          fetch_options=(--no-tags)
+          git --git-dir="$REPO_CACHE" config remote.origin.url https://github.com/hoocy13/bi.jiajieco.com.git
+          git --git-dir="$REPO_CACHE" config remote.origin.promisor true
+          git --git-dir="$REPO_CACHE" config remote.origin.partialclonefilter blob:limit=4m
+          git --git-dir="$REPO_CACHE" config http.version HTTP/1.1
+          fetch_options=(--no-tags --filter=blob:limit=4m)
           if ! git --git-dir="$REPO_CACHE" show-ref --verify --quiet refs/bi-deploy/fetched; then
             fetch_options+=(--depth=1)
           fi
           for attempt in 1 2 3; do
-            if git -c http.version=HTTP/1.1 --git-dir="$REPO_CACHE" fetch "${fetch_options[@]}" https://github.com/hoocy13/bi.jiajieco.com.git "$SHA"; then
+            if git -c http.version=HTTP/1.1 --git-dir="$REPO_CACHE" fetch "${fetch_options[@]}" origin "$SHA"; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
