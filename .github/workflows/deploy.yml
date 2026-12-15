@@ -103,6 +103,25 @@ jobs:
 
           mkdir -p "$RELEASE"
           set -o pipefail
+          # Fetch each missing blob separately so a dropped connection does not
+          # discard other large assets already cached by this run.
+          objects=$(git --git-dir="$REPO_CACHE" rev-list --objects --no-walk --missing=print "$SHA")
+          while IFS= read -r object; do
+            case "$object" in
+              \?*)
+                blob=${object#?}
+                for attempt in 1 2 3; do
+                  if git --git-dir="$REPO_CACHE" cat-file blob "$blob" >/dev/null; then
+                    break
+                  fi
+                  if [ "$attempt" -eq 3 ]; then
+                    exit 1
+                  fi
+                  sleep "$((attempt * 5))"
+                done
+                ;;
+            esac
+          done <<< "$objects"
           git --git-dir="$REPO_CACHE" archive "$SHA" | tar -xf - -C "$RELEASE"
 
           # Serialize production changes with ADS publication.
