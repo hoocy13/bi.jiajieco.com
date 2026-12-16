@@ -130,15 +130,13 @@ def seed_roles(db: Session) -> dict[str, Role]:
                 permissions=[permissions[item] for item in permission_codes],
             )
             db.add(role)
-        elif role.role_no is None:
-            role.role_no = role_no
-        elif code in {"data_analyst", "management", "admin"}:
-            # Group-buy access is assigned through role management. Keep that
-            # explicit grant across restarts without granting it by default.
-            group_buy_granted = any(p.code == "group_buy.manage" for p in role.permissions)
-            role.permissions = [permissions[item] for item in permission_codes]
-            if group_buy_granted and "group_buy.manage" not in permission_codes:
-                role.permissions.append(permissions["group_buy.manage"])
+        else:
+            if role.role_no is None:
+                role.role_no = role_no
+            # Only the protected administrator role follows all system defaults.
+            # Every editable role keeps the grants/revocations saved by admins.
+            if code == "admin":
+                role.permissions = [permissions[item] for item in permission_codes]
         roles[code] = role
     db.flush()
     used_numbers = {int(role.role_no) for role in db.query(Role).all() if role.role_no and role.role_no.isdigit()}

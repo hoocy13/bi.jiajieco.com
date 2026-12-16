@@ -10,9 +10,17 @@ from app.models.user import Role, User
 from app.schemas.common import ApiResponse, ok
 from app.schemas.user import UserCreate, UserProfileUpdate, UserPublic, UserRoleUpdate, UserStatusUpdate
 from app.api.routers.auth import serialize_user
+from app.api.routers.roles import serialize_role
 
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+@router.get("/roles")
+def assignable_roles(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    # Covered by system.users.manage on the users router; no role editing grant.
+    roles = db.query(Role).filter(Role.is_active.is_(True)).order_by(Role.id.asc()).all()
+    return ok([serialize_role(role) for role in roles])
 
 
 @router.get("")

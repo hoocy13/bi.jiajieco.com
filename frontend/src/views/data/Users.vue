@@ -1,7 +1,7 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getRoles } from '../../api/roles'
+import { getUserRoles as getRoles } from '../../api/users'
 import { getUsers, updateUserProfile, updateUserRole, updateUserStatus } from '../../api/users'
 import { useAuthStore } from '../../stores/auth'
 
@@ -84,7 +84,7 @@ onMounted(async () => { await loadRoles(); await fetchUsers() })
     <el-table v-loading="loading" :data="users" height="560">
       <el-table-column label="用户" min-width="190"><template #default="{ row }"><strong>{{ row.display_name || row.username }}</strong><div class="cell-sub">{{ row.email || row.username }}</div></template></el-table-column>
       <el-table-column label="手机号" width="140"><template #default="{ row }">{{ maskPhone(row.phone) }}</template></el-table-column>
-      <el-table-column label="当前角色" width="150"><template #default="{ row }"><span>{{ row.role?.name || '未分配' }}</span></template></el-table-column>
+      <el-table-column label="当前角色" width="150"><template #default="{ row }"><el-tooltip :content="row.role?.permissions?.map(p => p.name).join('、') || '无业务权限'"><span>{{ row.role?.name || '未分配' }}</span></el-tooltip></template></el-table-column>
       <el-table-column label="最近登录" min-width="180"><template #default="{ row }">{{ formatDate(row.last_login_at) }}</template></el-table-column>
       <el-table-column label="状态" width="90"><template #default="{ row }"><span>{{ row.is_active ? '启用' : '停用' }}</span></template></el-table-column>
       <el-table-column label="操作" width="240" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openProfile(row)">编辑资料</el-button><template v-if="row.id !== auth.user?.id"><el-button link type="primary" @click="openRole(row)">分配角色</el-button><el-button link :type="row.is_active ? 'danger' : 'primary'" @click="toggleStatus(row)">{{ row.is_active ? '停用' : '启用' }}</el-button></template></template></el-table-column>
@@ -94,7 +94,7 @@ onMounted(async () => { await loadRoles(); await fetchUsers() })
     <el-dialog append-to-body v-model="roleDialog" title="分配角色" width="520px">
       <div class="role-user"><strong>{{ selectedUser?.display_name }}</strong><span>{{ selectedUser?.email || selectedUser?.username }}</span></div>
       <el-radio-group v-model="selectedRoleId" class="role-options">
-        <el-radio v-for="role in roles" :key="role.id" :value="role.id" border><span>{{ role.name }}</span><small>{{ role.description }}</small></el-radio>
+        <el-radio v-for="role in roles" :key="role.id" :value="role.id" border><span>{{ role.name }}</span><small>{{ role.description }}</small><small>{{ role.permissions.map(p => p.name).join("、") || "无业务权限" }}</small></el-radio>
       </el-radio-group>
       <template #footer><el-button @click="roleDialog = false">取消</el-button><el-button type="primary" @click="saveRole">保存角色</el-button></template>
     </el-dialog>
@@ -121,7 +121,7 @@ onMounted(async () => { await loadRoles(); await fetchUsers() })
 .role-user { display: flex; flex-direction: column; margin-bottom: 18px; }
 .role-options { display: grid; gap: 10px; width: 100%; }
 .role-options :deep(.el-radio) { width: 100%; height: auto; min-height: 54px; margin: 0; padding: 10px 14px; }
-.role-options span, .role-options small { display: block; }
+.role-options span, .role-options small { display: block; white-space: normal; line-height: 1.5; }
 .role-options small { margin-top: 4px; color: var(--text-soft); }
 .profile-form { padding: 2px 4px 0; }
 @media (max-width: 760px) { .permission-toolbar { align-items: stretch; flex-direction: column; } .permission-toolbar :deep(.el-input), .permission-toolbar :deep(.el-select) { width: 100%; } }

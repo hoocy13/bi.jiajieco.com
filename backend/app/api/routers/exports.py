@@ -9,11 +9,12 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, permission_codes
 from app.api.routers import inventory, sales
 from app.db.ods import get_ods_db
 from app.models.user import User
 from app.services.excel_export import ExportColumn, create_excel_export
+from app.services.reservation_release import BUCKETS, release_suggestions
 
 
 router = APIRouter(prefix="/exports", tags=["exports"])
@@ -314,7 +315,29 @@ def _brand_arrivals(filters: dict[str, Any], user: User, db: Session) -> tuple[d
     return data, columns, _filter_summary(filters, labels), ("数据口径与采购入库分析明细当前筛选条件一致。", "红冲和负数记录纳入净数量、净成本计算；入库单号、货品编号和批次按文本写入。")
 
 
+def _reservation_release(filters: dict[str, Any], user: User, db: Session):
+    sort = str(filters.get("sort", "expires_at"))
+    bucket = str(filters.get("bucket", ""))
+    if sort not in {"expires_at", "remaining"} or (bucket and bucket not in BUCKETS):
+        raise HTTPException(422, "无效的到期范围或排序")
+    applied = {key: str(filters.get(key) or "").strip() for key in ("channel", "warehouse", "applicant", "keyword")}
+    result = release_suggestions(
+        db, applied["warehouse"], applied["keyword"], 1, None, bucket, sort,
+        filters.get("descending") is True, applied["channel"], applied["applicant"],
+    )
+    columns = (
+        ExportColumn("product", "货品名称"), ExportColumn("sku", "货号"),
+        ExportColumn("expires_at", "使用结束日期"), ExportColumn("remaining", "剩余预留", "number"),
+        ExportColumn("number", "预留单号"), ExportColumn("owners", "预留对象"),
+        ExportColumn("applicant", "申请人"), ExportColumn("release_type", "释放方式"),
+        ExportColumn("warehouse", "预留仓库"),
+    )
+    applied["bucket"] = BUCKETS.get(bucket, "")
+    return {"rows": result["items"], "total": result["total"]}, columns, applied, ()
+
+
 EXPORTERS: dict[str, tuple[str, Callable]] = {
+    "reservation-release": ("预留单货品明细", _reservation_release),
     "sales-detail": ("销售明细", _sales_detail),
     "customer-analysis": ("客户分析", _customer_analysis),
     "customer-churn-alerts": ("客户流失预警", _customer_churn),
@@ -359,6 +382,9 @@ def export_dataset(
     exporter = EXPORTERS.get(dataset)
     if exporter is None:
         raise HTTPException(status_code=404, detail="不支持该导出类型")
+    required = "sales.view" if dataset in {"sales-detail", "customer-analysis", "customer-churn-alerts"} else "inventory.view"
+    if required not in permission_codes(current_user):
+        raise HTTPException(status_code=403, detail="当前账号没有该业务的数据查看权限")
     title, build = exporter
     data, columns, filter_summary, notes = build(request.filters, current_user, db)
     rows = data.get("rows") or []

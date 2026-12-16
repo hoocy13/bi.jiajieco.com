@@ -1,5 +1,8 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { permissionCoverage } from '../../utils/permissionCoverage'
+import { useAuthStore } from '../../stores/auth'
+const auth = useAuthStore()
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { createRole, deleteRole, getPermissions, getRoles, updateRole } from '../../api/roles'
 
@@ -24,6 +27,7 @@ async function save() {
   const payload = { name: form.name, description: form.description, permission_codes: form.permission_codes }
   if (editing.value) await updateRole(editing.value.id, payload)
   else await createRole(payload)
+  await auth.loadProfile()
   ElMessage.success(editing.value ? '角色权限已更新' : '角色已创建')
   dialogVisible.value = false
   fetchData()
@@ -52,7 +56,7 @@ onMounted(fetchData)
       <el-table-column label="操作" width="150"><template #default="{ row }"><el-button v-if="!['pending', 'admin'].includes(row.code)" link type="primary" @click="openEdit(row)">编辑权限</el-button><el-button v-if="!row.is_system && row.user_count === 0" link type="danger" @click="removeRole(row)">删除</el-button></template></el-table-column>
     </el-table>
 
-    <el-dialog append-to-body v-model="dialogVisible" :title="editing ? '编辑角色' : '新建角色'" width="680px">
+    <el-dialog append-to-body v-model="dialogVisible" :title="editing ? '编辑角色' : '新建角色'" width="880px">
       <el-form label-position="top">
         <el-form-item label="角色名称"><el-input v-model="form.name" placeholder="例如：运营专员" /></el-form-item>
         <el-form-item label="角色说明"><el-input v-model="form.description" /></el-form-item>
@@ -61,7 +65,7 @@ onMounted(fetchData)
             <el-checkbox-group v-model="form.permission_codes">
               <section v-for="[module, items] in permissionGroups" :key="module" class="permission-section">
                 <div class="permission-section__title">{{ moduleLabels[module] || module }}</div>
-                <el-checkbox v-for="item in items" :key="item.code" :value="item.code">{{ item.name }}</el-checkbox>
+                <div v-for="item in items" :key="item.code" class="permission-option"><el-checkbox :value="item.code">{{ item.name }}</el-checkbox><p>{{ permissionCoverage[item.code] || item.code }}</p></div>
               </section>
             </el-checkbox-group>
           </div>
@@ -79,6 +83,10 @@ onMounted(fetchData)
 .permission-list { width: 100%; overflow: hidden; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
 .permission-list :deep(.el-checkbox-group) { display: block; }
 .permission-section { display: grid; grid-template-columns: 130px repeat(2, minmax(0, 1fr)); align-items: center; min-height: 48px; padding: 7px 14px; border-bottom: 1px solid var(--border); }
+.permission-option { min-width: 0; }
+.permission-option p { margin: 2px 0 8px 24px; line-height: 1.5; font-size: 12px; color: var(--text-soft); }
+.permission-option :deep(.el-checkbox) { height: auto; min-height: 28px; white-space: normal; }
+.permission-option :deep(.el-checkbox__label) { white-space: normal; }
 .permission-section:last-child { border-bottom: 0; }
 .permission-section__title { color: var(--text-soft); font-size: 12px; font-weight: 700; }
 .permission-section :deep(.el-checkbox) { margin-right: 14px; }

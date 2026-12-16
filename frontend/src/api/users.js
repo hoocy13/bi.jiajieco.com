@@ -19,3 +19,5 @@ export function updateUserRole(id, roleId) {
 export function updateUserProfile(id, payload) {
   return http.put(`/users/${id}/profile`, payload)
 }
+
+export const getUserRoles = () => http.get('/users/roles')
