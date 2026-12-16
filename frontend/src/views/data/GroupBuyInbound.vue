@@ -2,7 +2,6 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import ReceiptHoldDialog from '../../components/groupBuy/ReceiptHoldDialog.vue'
 import OrderCollectionDialog from '../../components/groupBuy/OrderCollectionDialog.vue'
 import InboundReceiptDrawer from '../../components/groupBuy/InboundReceiptDrawer.vue'
 import InboundColumnFilter from '../../components/common/InboundColumnFilter.vue'
@@ -102,8 +101,10 @@ async function importCatalog(event){const file=event.target.files?.[0];if(!file)
 function back(){router.push({path:'/group-buy',query:{month:selectedMonth.value,brand:brand.value,batch:batchId.value||undefined,tab:'order'}})}
 onMounted(async()=>{try{await loadOptions();await loadRows(true)}catch{failure.value='页面加载失败，请刷新重试'}})
 
-const holdRecord=ref(null),showCollections=ref(false)
-const documentId=ref(''),documentStatus={pending:'待处理',partial:'部分处理',waiting:'待补下单表',done:'已处理',excluded:'已排除',gift:'小样单'}
+const showCollections=ref(false)
+const documentId=ref(''),documentStatus={pending:'待处理',partial:'部分处理',waiting:'已暂停',done:'已处理',excluded:'已排除',gift:'小样单'}
+const selectedConfirmed=computed(()=>selection.value.flatMap(d=>d.lines.filter(r=>r.status==='confirmed')))
+const selectedPending=computed(()=>selection.value.flatMap(d=>d.lines.filter(r=>['pending','ready'].includes(r.status))))
 const emptyText=computed(()=>`暂无${documentStatus[state.value]||''}入库单`)
 const hasMatch=row=>Number(row.suggestion?.matched_count)>0
 function productTypes(row){
@@ -113,17 +114,17 @@ function productTypes(row){
     .map(([kind,count])=>`${kind}${n(count)}`).join('、')
 }
 function openDocument(row){documentId.value=row.doc_id}
-function selectDocuments(){clearSelection();for(const row of data.value.rows)if(state.value==='excluded'||row.pending_count>0)table.value?.toggleRowSelection(row,true)}
+function selectDocuments(){clearSelection();for(const row of data.value.rows)if(row.lines.some(r=>r.status!=='gift'))table.value?.toggleRowSelection(row,true)}
 async function documentChanged(){await loadOptions();await loadRows()}
-async function bulkDocumentAction(){
+async function bulkDocumentAction(releasing=false){
   const restoring=state.value==='excluded'
-  const rows=selection.value.flatMap(d=>d.lines.filter(r=>restoring?r.status==='excluded':['pending','ready'].includes(r.status)))
+  const rows=releasing?selectedConfirmed.value:selection.value.flatMap(d=>d.lines.filter(r=>restoring?r.status==='excluded':['pending','ready'].includes(r.status)))
   if(!rows.length)return
   if(rows.length>1000)return ElMessage.warning('一次最多处理1000项，请减少所选入库单')
   let note
-  try{note=(await ElMessageBox.prompt(`处理所选 ${selection.value.length} 张单中的 ${rows.length} 条${restoring?'已排除':'未处理'}明细，已关联明细保留。`,restoring?'恢复所选':'批量排除',{inputPlaceholder:'处理原因',inputValidator:v=>!!v?.trim()&&v.trim().length<=500||'请填写500字以内原因'})).value}catch{return}
+  try{note=(await ElMessageBox.prompt(releasing?`解除 ${rows.length} 条已关联明细，到货核算会相应更新。`:`处理 ${rows.length} 条${restoring?'已排除':'未处理'}明细，已关联明细保留。`,releasing?'批量解除':restoring?'恢复所选':'批量排除',{inputPlaceholder:'处理原因',inputValidator:v=>!!v?.trim()&&v.trim().length<=500||'请填写500字以内原因'})).value.trim()}catch{return}
   busy.value=true
-  try{await actInbound({action:restoring?'release':'exclude',lines:rows.map(r=>({id:r.id,revision:r.revision})),note});await loadRows();ElMessage.success('处理完成')}catch{}finally{busy.value=false}
+  try{await actInbound({action:releasing||restoring?'release':'exclude',lines:rows.map(r=>({id:r.id,revision:r.revision})),note});await loadRows();ElMessage.success('处理完成')}catch{}finally{busy.value=false}
 }
 </script>
 
@@ -153,19 +154,19 @@ async function bulkDocumentAction(){
     <div class="target-bar"><span class="updated">采集更新 {{stamp(data.source_updated_at)}} · 本地同步 {{stamp(data.synced_at)}}</span></div>
     <el-alert v-if="failure" :title="failure" type="error" show-icon :closable="false"/>
     <div class="panel" v-loading="loading">
-      <div class="panel-top"><el-radio-group v-model="state" @change="changeState" :disabled="busy||loading"><el-radio-button value="pending">待处理 {{n((data.summary.pending||0)+(data.summary.partial||0))}}</el-radio-button><el-radio-button value="waiting">待补下单表 {{n(data.summary.waiting)}}</el-radio-button><el-radio-button value="done">已处理 {{n(data.summary.done)}}</el-radio-button><el-radio-button value="excluded">已排除 {{n(data.summary.excluded)}}</el-radio-button><el-radio-button value="gift">小样单 {{n(data.summary.gift)}}</el-radio-button><el-radio-button value="mapping">柜台对应</el-radio-button><el-radio-button value="suppliers">供应商档案</el-radio-button></el-radio-group></div>
+      <div class="panel-top"><el-radio-group v-model="state" @change="changeState" :disabled="busy||loading"><el-radio-button value="pending">待处理 {{n((data.summary.pending||0)+(data.summary.partial||0))}}</el-radio-button><el-radio-button v-if="data.summary.waiting||state==='waiting'" value="waiting">已暂停 {{n(data.summary.waiting)}}</el-radio-button><el-radio-button value="done">已处理 {{n(data.summary.done)}}</el-radio-button><el-radio-button value="excluded">已排除 {{n(data.summary.excluded)}}</el-radio-button><el-radio-button value="gift">小样单 {{n(data.summary.gift)}}</el-radio-button><el-radio-button value="mapping">柜台对应</el-radio-button><el-radio-button value="suppliers">供应商档案</el-radio-button></el-radio-group></div>
       <template v-if="!['mapping','suppliers'].includes(state)">
         <div v-if="['pending','partial'].includes(state)" class="match-filters"><el-radio-group v-model="matchState" @change="changeMatch" :disabled="busy||loading" size="small"><el-radio-button value="all">全部待核对</el-radio-button><el-radio-button v-for="(label,key) in matchLabels" :key="key" :value="key">{{label}} {{n(data.match_summary?.[key])}}</el-radio-button></el-radio-group></div>
-        <div class="actions"><el-button @click="selectDocuments" :disabled="busy||loading||!data.rows.length">全选本页</el-button><template v-if="selection.length"><strong>已选 {{selection.length}} 张单</strong><el-button @click="bulkDocumentAction" :disabled="busy||loading">{{state==='excluded'?'恢复所选':'排除所选未处理商品'}}</el-button><el-button link @click="clearSelection">取消选择</el-button></template><span class="quiet">上海仓库新 · 当前品牌</span></div>
+        <div class="actions"><el-button @click="selectDocuments" :disabled="busy||loading||!data.rows.length">全选本页</el-button><template v-if="selection.length"><strong>已选 {{selection.length}} 张单</strong><el-button v-if="selectedConfirmed.length" @click="bulkDocumentAction(true)" :disabled="busy||loading">批量解除（{{selectedConfirmed.length}}）</el-button><el-button v-if="state==='excluded'||selectedPending.length" @click="bulkDocumentAction(false)" :disabled="busy||loading">{{state==='excluded'?'恢复所选':'排除未处理项'}}</el-button><el-button link @click="clearSelection">取消选择</el-button></template><span class="quiet">上海仓库新 · 当前品牌</span></div>
         <div class="table-area"><el-table ref="table" :data="data.rows" row-key="doc_id" height="100%" @sort-change="sortChange" @selection-change="selection=$event" :empty-text="emptyText">
-          <el-table-column type="selection" width="44" :selectable="row=>!busy&&!loading&&(state==='excluded'||row.pending_count>0)"/>
+          <el-table-column type="selection" width="44" :selectable="row=>!busy&&!loading&&row.lines.some(r=>r.status!=='gift')"/>
           <el-table-column label="入库单号" prop="receipt_number" min-width="200" sortable="custom"><template #default="{row}"><el-button link type="primary" @click="openDocument(row)">{{row.receipt_number}}</el-button></template></el-table-column>
           <el-table-column label="入库日期" prop="receipt_time" width="125" sortable="custom"><template #default="{row}">{{row.receipt_time?.slice(0,10)}}</template></el-table-column>
           <el-table-column prop="supplier" label="往来单位" min-width="200"><template #header><InboundColumnFilter v-model="supplierNames" label="往来单位" :options="data.supplier_filters" :disabled="busy||loading" @change="query()"/></template></el-table-column>
           <el-table-column label="商品 / 分类" prop="item_count" min-width="175" sortable="custom"><template #default="{row}"><div class="product-types">{{productTypes(row)}}</div></template></el-table-column>
           <el-table-column label="已核对 / 待核对" width="155" align="center"><template #default="{row}">{{row.status==='gift'?'不计采购':`${row.processed_count} / ${row.pending_count}`}}</template></el-table-column>
           <el-table-column label="状态 / 归属" min-width="260"><template #default="{row}"><div class="status-tags"><el-tag v-if="row.status!=='pending'||!hasMatch(row)" :type="row.pending_count?'warning':'success'">{{documentStatus[row.status]}}</el-tag><el-tooltip v-if="hasMatch(row)" :content="row.suggestion.reason" placement="top"><el-tag :type="matchType[row.suggestion.level]">{{matchLabels[row.suggestion.level]}} {{row.suggestion.matched_count}}/{{row.suggestion.pending_count}}</el-tag></el-tooltip></div><div v-if="hasMatch(row)&&row.suggestion.label" class="suggested-target">{{row.suggestion.label}}</div><div v-if="row.status==='waiting'" class="quiet">{{row.hold.month}} · {{row.hold.counter}}</div><div v-for="label in row.destinations" :key="label" class="quiet">{{label}}</div></template></el-table-column>
-          <el-table-column label="操作" width="155" fixed="right"><template #default="{row}"><div class="receipt-actions"><el-button link type="primary" @click="openDocument(row)">{{row.status==='gift'?'查看小样':row.status==='waiting'?'补齐后匹配':row.pending_count?(row.suggestion?.level==='high'?'核对确认':'核对匹配'):'查看'}}</el-button><el-dropdown v-if="row.pending_count>0" trigger="click" @command="holdRecord=row"><el-button link class="more-action" aria-label="更多操作" :disabled="busy||loading">···</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item command="hold" :disabled="busy||loading">{{row.status==='waiting'?'修改待补信息':'待补下单表'}}</el-dropdown-item></el-dropdown-menu></template></el-dropdown></div></template></el-table-column>
+          <el-table-column label="操作" width="120" fixed="right"><template #default="{row}"><el-button link type="primary" @click="openDocument(row)">{{row.status==='gift'?'查看小样':row.status==='waiting'?'恢复匹配':row.pending_count?(row.suggestion?.level==='high'?'核对确认':'核对匹配'):'查看'}}</el-button></template></el-table-column>
         </el-table></div>
         <footer><span>共 {{n(data.total)}} 张入库单</span><el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[30,50,100]" :total="data.total" layout="sizes,prev,pager,next" @current-change="query(false)" @size-change="query()"/></footer>
       </template>
@@ -173,7 +174,7 @@ async function bulkDocumentAction(){
       <template v-else><div class="actions"><el-input v-model="catalogSearch" placeholder="搜索供应商编号、名称或分类" clearable aria-label="供应商档案搜索" @input="catalogPage=1"/><el-button @click="importInput.click()" :disabled="busy">导入供应商档案</el-button><input ref="importInput" type="file" accept=".xlsx" hidden @change="importCatalog"/></div><div class="table-area"><el-table height="100%" :data="suppliers.slice((catalogPage-1)*30,catalogPage*30)" empty-text="暂无供应商档案"><el-table-column prop="code" label="供应商编号" width="150"/><el-table-column prop="name" label="供应商名称" min-width="280"/><el-table-column prop="category" label="原分类" min-width="130"/><el-table-column prop="alias" label="别名" min-width="180"/></el-table></div><footer><span>共 {{n(suppliers.length)}} 条</span><el-pagination v-model:current-page="catalogPage" :total="suppliers.length" :page-size="30" layout="prev,pager,next"/></footer></template>
     </div>
     </template>
-    <ReceiptHoldDialog :record="holdRecord" :brand="brand" :month="selectedMonth" :options="options" @close="holdRecord=null" @changed="documentChanged"/><OrderCollectionDialog v-model="showCollections" :brand="brand" :month="selectedMonth" :options="options"/>
+    <OrderCollectionDialog v-model="showCollections" :brand="brand" :month="selectedMonth" :options="options"/>
     <InboundReceiptDrawer v-model="documentId" :brand="brand" :options="options" :initial-batch="batchId" @changed="documentChanged"/>
     <el-dialog append-to-body v-model="showMapping" title="往来单位对应柜台" width="550px" :close-on-click-modal="false"><el-form label-position="top"><el-form-item label="供应商 / 往来单位"><el-select v-model="mapping.supplier" filterable allow-create placeholder="搜索供应商名称或编号" @change="chooseSupplier"><el-option v-for="s in supplierChoices" :key="s.code||s.name" :value="s.name" :label="s.label"/></el-select></el-form-item><el-form-item label="团购下单柜台"><el-select v-model="mapping.source_id" placeholder="选择当前批次柜台"><el-option v-for="s in target?.sources||[]" :key="s.id" :value="s.id" :label="s.name"/></el-select></el-form-item></el-form><template #footer><el-button @click="showMapping=false" :disabled="busy">取消</el-button><el-button type="primary" @click="saveMapping" :loading="busy">保存对应</el-button></template></el-dialog>
 

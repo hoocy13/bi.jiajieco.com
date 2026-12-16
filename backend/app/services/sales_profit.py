@@ -376,6 +376,29 @@ def breakdown(rows: list[dict], group_by: str) -> list[dict]:
     ))
 
 
+def price_overview(rows: list[dict]) -> dict:
+    groups = {}
+    directions = {key: {"rows": 0, "sale_amount": ZERO} for key in ("above", "below", "equal", "unmatched")}
+    for row in rows:
+        delta = row.get("price_delta")
+        direction = "unmatched" if delta is None else "above" if delta > 0 else "below" if delta < 0 else "equal"
+        directions[direction]["rows"] += 1
+        directions[direction]["sale_amount"] += row["sale_amount"]
+        if row.get("price_effect_amount") is None:
+            continue
+        # Retain customer identity and channel. Do not merge unnamed customers.
+        key = (row["customer_code"], row["customer_name"], row["channel"])
+        item = groups.setdefault(key, dict(customer_code=key[0], name=key[1], channel=key[2], effect=ZERO, sale_amount=ZERO))
+        item["effect"] += row["price_effect_amount"]
+        item["sale_amount"] += row["sale_amount"]
+    ranked = sorted(groups.values(), key=lambda r: abs(r["effect"]), reverse=True)
+    return dict(directions=[dict(name=k, rows=v["rows"], sale_amount=number(v["sale_amount"], 2)) for k, v in directions.items()],
+                customers=[{**r, "effect": number(r["effect"], 2), "sale_amount": number(r["sale_amount"], 2)} for r in ranked[:12]],
+                effect=number(sum((r["effect"] for r in ranked), ZERO), 2),
+                below_effect=number(sum((r["price_effect_amount"] for r in rows if r.get("price_effect_amount") is not None and r["price_effect_amount"] < 0), ZERO), 2),
+                customers_total=len(ranked))
+
+
 def serialize_row(row: dict) -> dict:
     return {
         key: number(value, 4 if "quantity" in key else 2) if isinstance(value, Decimal) else value
@@ -396,7 +419,8 @@ def sort_rows(rows: list[dict], params: AnalysisParams) -> list[dict]:
     return populated + missing
 
 
-def analyze(ads: Session, ods: Session, prices: dict, params: AnalysisParams, export: bool = False) -> dict:
+def analyze(ads: Session, ods: Session, prices: dict, params: AnalysisParams, export: bool = False,
+            *, include_scope: bool = False) -> dict:
     batch = latest_batch(ads)
     start, end, previous_start, previous_end = resolve_period(params, batch)
     dimensions = load_channel_dimensions(ods)
@@ -416,7 +440,7 @@ def analyze(ads: Session, ods: Session, prices: dict, params: AnalysisParams, ex
     selected_rows = sorted_rows if export else sorted_rows[(params.page - 1) * params.page_size:params.page * params.page_size]
     metadata = batch.reconciliation or {}
     updated_at = metadata.get("source_max_updated_at") or batch.published_at or batch.finished_at
-    return {
+    result = {
         "start_date": start.isoformat(), "end_date": end.isoformat(),
         "as_of": date_value(metadata.get("max_sales_date") or batch.source_end_date).isoformat(),
         "updated_at": updated_at.isoformat() if isinstance(updated_at, datetime) else updated_at,
@@ -425,7 +449,17 @@ def analyze(ads: Session, ods: Session, prices: dict, params: AnalysisParams, ex
         "previous_start_date": previous_start.isoformat(), "previous_end_date": previous_end.isoformat(),
         "loss_basis": "customer_sku_average", "owner_basis": "current_channel_owner", "cost_basis": "current_core_cost",
         "options": options,
+        "price_overview": price_overview(enriched) if params.view == "prices" else None,
         "summary": summarize(enriched), "breakdown": grouped[:100], "breakdown_total": len(grouped),
         "rows": [serialize_row(row) for row in selected_rows],
         "pagination": {"page": params.page, "page_size": params.page_size, "total": len(enriched)},
     }
+    if include_scope:
+        groups = {}
+        for row in enriched:
+            groups.setdefault((row["channel_type"], row["product_type"]), []).append(row)
+        result["scope_breakdown"] = [
+            {"channel_type": channel, "product_type": kind, **summarize(items)}
+            for (channel, kind), items in sorted(groups.items())
+        ]
+    return result

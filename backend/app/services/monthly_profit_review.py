@@ -97,10 +97,33 @@ def review_data(kind='', channel='', view='channel', bucket='规则可计算订�
     missing_goods.sort(key=lambda r: r['net_sales'], reverse=True)
     pending_scope = [r for r in pending if (not channel or r['channel'] == channel)
                      and (not kind or kind in r.get('kinds', '').split('|'))]
+    channel_overview = []
+    for label in sorted({r['channel'] for r in rows}):
+        items = [r for r in rows if r['channel'] == label]
+        calculable = [r for r in items if r['bucket'] == '规则可计算订单']
+        total = sum((D(r['amount']) for r in items), Decimal(0))
+        metrics = summarize(calculable, costs, True)
+        channel_overview.append(dict(name=label, total_sales=float(total),
+            calculable=bool(calculable), coverage=metrics['net_sales'] / float(total) * 100 if total > 0 else None,
+            **metrics))
+    channel_overview.sort(key=lambda r: r['profit'] if r['calculable'] else float('-inf'), reverse=True)
+    type_overview = []
+    for label in ('正装', '小样'):
+        if kind and label != kind:
+            continue
+        items = [r for r in rows if r['kind'] == label]
+        calculable = [r for r in items if r['bucket'] == '规则可计算订单']
+        type_overview.append(dict(name=label, calculable=bool(calculable),
+            total_sales=float(sum((D(r['amount']) for r in items), Decimal(0))),
+            missing_skus=len({r['code'] for r in items if r['code'] not in costs}),
+            **summarize(calculable, costs, True)))
+    missing_goods = [dict(**r, kind=' / '.join(sorted({i['kind'] for i in missing_groups[r['code']]})),
+        quantity=float(sum((D(i['quantity']) for i in missing_groups[r['code']]), Decimal(0)))) for r in missing_goods]
     return dict(month=report.get('month', '2026-09'), snapshot=snapshot, cost_date=report.get('cost_date', '2026-10-20'), tax_basis='含税',
                 start_date=report.get('start_date'), end_date=report.get('end_date'), updated_at=report.get('updated_at'), empty=report.get('empty', False),
                 requested_end_date=report.get('requested_end_date'), live=report.get('live', False),
-                summary=summarize(eligible, costs, True), types=types,
+                summary=summarize(eligible, costs, True), types=types, has_calculable=bool(eligible),
+                channel_overview=channel_overview, type_overview=type_overview, missing_goods=missing_goods,
                 eligible_share=float(eligible_positive / positive * 100) if positive else None,
                 sales_coverage=dict(eligible_net_sales=float(eligible_net), total_net_sales=float(total_net),
                     net_share=float(eligible_net / total_net * 100) if total_net > 0 else None,

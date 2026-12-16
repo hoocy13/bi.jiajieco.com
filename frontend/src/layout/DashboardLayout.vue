@@ -84,9 +84,9 @@ const menuGroups = computed(() => [
     label: '财务分析',
     icon: 'Wallet',
     children: [
-      { path: '/sales/profit-analysis', label: '销售毛利与价格分析', permission: 'sales.profit.view' },
       { path: '/finance/overview', label: '库存估值与预估毛利', permissionsAny: ['inventory.view', 'sales.profit.view'] },
       { path: '/inventory/valuation', label: '库存价格估算', permission: 'inventory.view' },
+      { path: '/sales/profit-analysis', label: '销售毛利与价格分析', permission: 'sales.profit.view' },
     ],
   },
   {
@@ -257,6 +257,12 @@ function selectAppearance(name) {
   .is-inventory-watch .top-actions > .el-dropdown:not(:last-child):not(.watch-mobile-nav) { display: none; }
   .is-inventory-watch .watch-mobile-nav { display: inline-flex; }
 }
+.app-shell.is-sales-profit{height:100dvh;min-height:0;overflow:hidden}
+.is-sales-profit>.el-container{height:100%;min-width:0;min-height:0}
+.is-sales-profit .sidebar{height:100%;min-height:0;overflow-y:auto}
+.is-sales-profit .topbar{flex-shrink:0;min-width:0}
+.is-sales-profit .main-content{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+
 .app-shell.is-group-buy{height:100dvh;min-height:0;overflow:hidden}
 .is-group-buy>.el-container{height:100%;min-width:0;min-height:0}
 .is-group-buy .sidebar{height:100%;min-height:0;overflow-y:auto}

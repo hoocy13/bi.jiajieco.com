@@ -50,6 +50,24 @@ class ReviewTests(unittest.TestCase):
                         zero_return=1, zero_dispatch=0, irregular=0, missing_cost=0)]
         return ('frozen', report, rows, pending, {'a': {'price': '50'}}, {'a': 'Product A'})
 
+    def test_overview_and_missing_prices_preserve_order_isolation(self):
+        snapshot = self.snapshot()
+        snapshot[2].append(dict(bucket='缺成本订单', code='b', kind='正装', channel='Y', quantity=3, amount=120))
+        result = review_data(snapshot_data=snapshot)
+        self.assertEqual(result['summary']['profit'], -20)
+        self.assertEqual([r['code'] for r in result['missing_goods']], ['b'])
+        self.assertEqual(result['missing_goods'][0]['quantity'], 3)
+        self.assertEqual(result['missing_goods'][0]['kind'], '正装')
+        channels = {r['name']: r for r in result['channel_overview']}
+        self.assertTrue(channels['X']['calculable'])
+        self.assertFalse(channels['Y']['calculable'])
+        self.assertEqual(channels['Y']['total_sales'], 160)
+        missing = review_data(channel='Y', kind='正装', snapshot_data=snapshot)
+        self.assertFalse(missing['has_calculable'])
+        self.assertFalse(missing['type_overview'][0]['calculable'])
+        self.assertEqual(missing['type_overview'][0]['missing_skus'], 1)
+        self.assertEqual(review_data(kind='小样', snapshot_data=snapshot)['missing_goods'], [])
+
     def test_filters_never_promote_isolated_order_into_profit(self):
         with patch('app.services.monthly_profit_review.load_snapshot', return_value=self.snapshot()):
             result = review_data(channel='X', kind='正装', view='product')

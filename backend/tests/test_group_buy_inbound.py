@@ -576,6 +576,32 @@ class InboundTest(unittest.TestCase):
         self.db.refresh(self.batch)
         self.assertEqual(self.batch.document, self.document)
 
+    def test_bulk_release_confirmed_and_substitution_is_atomic_and_preserves_others(self):
+        self.sync([self.row(quantity=6), self.row('r2', barcode='SUB', quantity=1), self.row('r3', barcode='OTHER', quantity=5)])
+        rows = {r['rec_id']: r for r in self.listing()['rows']}
+        payload = self.assignments([rows['r1'], rows['r2']])
+        payload[1].update(mode='substitute', product_id='p', credit_quantity=4, note='替代到货')
+        confirmed = self.client.post(self.base+'/receipt-confirmations', json={'lines': payload})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(self.action([rows['r3']], action='exclude').status_code, 200)
+        current = self.listing(state='confirmed')['rows']
+        stale = {'action': 'release', 'lines': [{'id': r['id'], 'revision': r['revision']} for r in current], 'note': '批量解除核对'}
+        stale['lines'][-1]['revision'] += 1
+        audits_before = self.db.query(InboundAudit).count()
+        self.assertEqual(self.client.post(self.base+'/actions', json=stale).status_code, 409)
+        self.assertEqual(self.db.query(InboundAudit).count(), audits_before)
+        self.assertEqual(self.client.get(self.base+f'/progress/{self.batch.id}').json()['data']['received'], {'p:s': 10})
+        self.assertEqual(self.db.query(InboundSubstitution).count(), 1)
+        released = self.action(current, action='release')
+        self.assertEqual(released.status_code, 200, released.text)
+        self.assertEqual(released.json()['data']['processed'], 2)
+        self.assertEqual(self.db.query(InboundSubstitution).count(), 0)
+        self.assertEqual(self.client.get(self.base+f'/progress/{self.batch.id}').json()['data']['received'], {})
+        self.assertEqual(self.listing(state='excluded')['total'], 1)
+        self.assertEqual(self.db.query(InboundAudit).filter(InboundAudit.action=='release').count(), 2)
+        self.db.refresh(self.batch)
+        self.assertEqual(self.batch.document, self.document)
+
     def test_exclude_unmatched_without_target_batch_and_restore(self):
         self.sync([self.row(barcode='NOT-ORDERED')])
         row = self.listing(batch_id=None)['rows'][0]

@@ -5,6 +5,12 @@ import { ElMessage } from 'element-plus'
 import { ArrowRight, Download, InfoFilled, RefreshLeft, Search } from '@element-plus/icons-vue'
 import { useAuthStore } from '../../stores/auth'
 import { exportSalesProfitAnalysis, getSalesProfitAnalysis } from '../../api/salesProfit'
+import ThemedChart from '../../components/common/ThemedChart.vue'
+import { use } from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
+import { PieChart, BarChart } from 'echarts/charts'
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+use([CanvasRenderer, PieChart, BarChart, GridComponent, LegendComponent, TooltipComponent])
 import MonthlyProfitReview from '../../components/reports/MonthlyProfitReview.vue'
 import ProfitPageTabs from '../../components/reports/ProfitPageTabs.vue'
 
@@ -26,6 +32,8 @@ const data = ref({ summary: {}, breakdown: [], rows: [], options: {}, pagination
 const loading = ref(false)
 const exporting = ref(false)
 const error = ref('')
+const tablesExpanded = ref(route.query.expanded ? String(route.query.expanded).split(',') : [])
+function setExpanded(values) { router.replace({path:route.path,query:{...route.query,expanded:values.length ? values.join(',') : undefined}}) }
 let requestSequence = 0
 
 function values(value) { return (Array.isArray(value) ? value : value ? [value] : []).map(String).filter(Boolean) }
@@ -68,6 +76,7 @@ function paramsFor(value, withPagination = true) {
 }
 function urlFor(value) {
   const query = {}
+  if (route.query.expanded && route.query.view === value.view) query.expanded = route.query.expanded
   Object.entries(paramsFor(value)).forEach(([key, item]) => {
     if (item === '' || item == null || (Array.isArray(item) && !item.length)) return
     query[key] = Array.isArray(item) ? item : String(item)
@@ -176,6 +185,15 @@ const metrics = computed(() => [
 const periodLabel = computed(() => data.value.start_date && data.value.end_date ? `${data.value.start_date} 至 ${data.value.end_date}` : '本月')
 const groupLabel = computed(() => groupOptions.find((item) => item.value === applied.value?.groupBy)?.label || '销售人')
 const benchmarkLabel = computed(() => ({ company: '公司同渠道均价', peers: '自己其他客户均价', previous: '自己上期均价' })[applied.value?.benchmark] || '')
+const rankingRows = computed(() => [...(data.value.breakdown || [])].filter(r => r.estimated_profit != null).sort((a,b) => b.estimated_profit-a.estimated_profit).slice(0,12).reverse())
+const profitRanking = computed(() => ({tooltip:{trigger:'axis',formatter:ps => `${ps[0].name}<br/>预估毛利：${money(ps[0].value)} 元`},grid:{left:12,right:30,top:16,bottom:25,containLabel:true},xAxis:{type:'value',axisLabel:{formatter:v => `${number(v/10000,0)}万`}},yAxis:{type:'category',data:rankingRows.value.map(r=>r.label),axisLabel:{width:150,overflow:'truncate'}},series:[{type:'bar',barMaxWidth:22,data:rankingRows.value.map(r=>({value:r.estimated_profit,itemStyle:{color:r.estimated_profit<0?'#ca5362':'#527f2e'}}))}]}))
+const profitCoverage = computed(() => ({tooltip:{trigger:'item',formatter:p => `${p.name}：${money(p.value)} 元`},legend:{bottom:0},color:['#527f2e','#e4ad54'],series:[{type:'pie',radius:['52%','72%'],center:['50%','43%'],label:{show:false},data:[{name:'已匹配成本',value:Number(summary.value.priced_amount || 0)},{name:'缺核算价',value:Number(summary.value.missing_cost_amount || 0)}]}]}))
+const customerRows = computed(() => [...(data.value.price_overview?.customers || [])].reverse())
+const customerRanking = computed(() => ({tooltip:{trigger:'axis',formatter:ps => `${ps[0].name}<br/>价差金额：${signed(ps[0].value)} 元`},grid:{left:12,right:30,top:16,bottom:25,containLabel:true},xAxis:{type:'value',axisLabel:{formatter:v => `${number(v/10000,0)}万`}},yAxis:{type:'category',data:customerRows.value.map(r=>`${r.name || '未识别客户'} · ${r.channel}`),axisLabel:{width:180,overflow:'truncate'}},series:[{type:'bar',barMaxWidth:22,data:customerRows.value.map(r=>({value:r.effect,itemStyle:{color:r.effect<0?'#ca5362':'#527f2e'}}))}]}))
+const directionNames = {above:'高于参考价',below:'低于参考价',equal:'与参考价相同',unmatched:'无参考价'}
+const customerDirections = computed(() => ({tooltip:{trigger:'item',formatter:p => `${p.name}：${money(p.value)} 元`},legend:{bottom:0},color:['#527f2e','#ca5362','#8db6ab','#a9b2bf'],series:[{type:'pie',radius:['52%','72%'],center:['50%','43%'],label:{show:false},data:(data.value.price_overview?.directions || []).map(r=>({name:directionNames[r.name],value:r.sale_amount}))}]}))
+function rankingClick(p) { const r=rankingRows.value[p.dataIndex]; if(r) drillDown(r) }
+function customerClick(p) { const r=customerRows.value[p.dataIndex]; if(!r?.customer_code) return; commit({...copyFilters(applied.value), customerKeyword:r.customer_code, channels:[r.channel],page:1}) }
 const detailColumns = computed(() => {
   const identity = [
     { key: 'owner', label: '销售人', width: 105 }, { key: 'customer_name', label: '客户', width: 170 },
@@ -273,18 +291,33 @@ onBeforeUnmount(() => { ++requestSequence })
           </div>
         </el-popover>
       </div>
-      <div class="heading-right"><ProfitPageTabs :view="activeView" @change="changeView" /><span class="period-label">{{ periodLabel }}</span><span v-if="data.updated_at" class="data-update">数据更新 {{ String(data.updated_at).replace('T', ' ').slice(0, 19) }}</span></div>
+      <div class="heading-right"><ProfitPageTabs :view="activeView" @change="changeView" /><span class="period-label">{{ periodLabel }}</span><span v-if="data.updated_at" class="data-update">数据更新 {{ String(data.updated_at).slice(0, 10) }}</span></div>
     </section>
 
     <section v-if="error" class="load-error" role="alert"><span>{{ error }}</span><el-button :icon="RefreshLeft" @click="load(applied)">重试</el-button></section>
     <template v-else>
-      <div class="profit-metrics" v-loading="loading">
-        <section v-for="metric in metrics" :key="metric.label" class="metric-card profit-metric" :class="{ 'profit-metric--primary': metric.primary }">
+      <div class="profit-metrics" :class="{'customer-metrics': applied.view === 'prices'}" v-loading="loading">
+        <section v-for="metric in (applied.view === 'prices' ? [
+        {label:'正向销售额',value:money(summary.sale_amount),unit:'元',hint:'当前完整筛选范围的正向销售额'},
+        {label:'参考价覆盖',value:percent(summary.sale_amount ? (summary.sale_amount - (data.price_overview?.directions?.find(r => r.name === 'unmatched')?.sale_amount || 0)) / summary.sale_amount * 100 : null),hint:'有参考价的正向销售额占比'},
+        {label:'低于参考价销售额',value:money(data.price_overview?.directions?.find(r => r.name === 'below')?.sale_amount),unit:'元',hint:'成交加权均价低于所选参考价的商品销售额'},
+        {label:'低价差额',value:money(Math.abs(data.price_overview?.below_effect || 0)),unit:'元',hint:'低于参考价部分的价差金额绝对值，不代表亏损或毛利'}
+      ] : metrics)" :key="metric.label" class="metric-card profit-metric" :class="{ 'profit-metric--primary': metric.primary }">
           <div class="metric-label"><span>{{ metric.label }}</span><el-tooltip :content="metric.hint" placement="top"><el-icon tabindex="0" :aria-label="metric.hint"><InfoFilled /></el-icon></el-tooltip></div>
           <div class="metric-value"><strong>{{ metric.value }}</strong><span v-if="metric.unit">{{ metric.unit }}</span></div>
         </section>
       </div>
 
+      <section class="analysis-charts" v-if="applied.view === 'profit'">
+        <article class="panel chart-panel"><header><h2>成本覆盖</h2></header><ThemedChart :option="profitCoverage" autoresize class="analysis-chart" /></article>
+        <article class="panel chart-panel"><header><h2>{{ groupLabel }}毛利 · 前12项</h2><el-segmented :model-value="applied.groupBy" :options="groupOptions" aria-label="图表汇总维度" @change="changeGroup" /></header><ThemedChart v-if="rankingRows.length" :option="profitRanking" autoresize class="analysis-chart" @click="rankingClick" /><el-empty v-else description="暂无可计算毛利" /></article>
+      </section>
+      <section class="analysis-charts" v-else>
+        <article class="panel chart-panel"><header><h2>成交价分布</h2><el-tooltip :content="benchmarkLabel"><el-tag>{{ benchmarkLabel }}</el-tag></el-tooltip></header><ThemedChart :option="customerDirections" autoresize class="analysis-chart" /></article>
+        <article class="panel chart-panel"><header><h2>客户价差 · 按绝对金额前12项</h2><el-tooltip content="成交均价相对参考价的金额差，不代表毛利；点击已识别客户筛选"><el-icon><InfoFilled /></el-icon></el-tooltip></header><ThemedChart v-if="customerRows.length" :option="customerRanking" autoresize class="analysis-chart" @click="customerClick" /><el-empty v-else description="暂无可比较的客户价格" /></article>
+      </section>
+      <el-collapse :model-value="tablesExpanded" @update:model-value="setExpanded" class="analysis-details">
+      <el-collapse-item v-if="applied.view === 'profit'" name="summary" :title="`${groupLabel}毛利汇总`">
       <section v-if="applied.view === 'profit'" class="panel profit-breakdown" v-loading="loading">
         <header><h2>{{ groupLabel }}毛利汇总<span v-if="data.breakdown_total > data.breakdown.length" class="breakdown-limit">毛利前 {{ data.breakdown.length }} 项 / 共 {{ number(data.breakdown_total) }} 项</span></h2><el-segmented :model-value="applied.groupBy" :options="groupOptions" aria-label="汇总维度" @change="changeGroup" /></header>
         <el-table :data="data.breakdown" :max-height="340" stripe empty-text="暂无符合条件的销售数据" :default-sort="{ prop: 'estimated_profit', order: 'descending' }">
@@ -298,6 +331,8 @@ onBeforeUnmount(() => { ++requestSequence })
         </el-table>
       </section>
 
+      </el-collapse-item>
+      <el-collapse-item name="details" :title="applied.view === 'prices' ? '客户成交价格明细' : '销售预估毛利明细'">
       <section class="panel profit-detail" v-loading="loading">
         <header><div class="table-heading"><h2>{{ applied.view === 'prices' ? '客户成交价格明细' : '销售预估毛利明细' }}</h2><span>{{ number(data.pagination.total || 0) }} 行</span><el-tooltip v-if="applied.view === 'prices'" :content="benchmarkLabel"><el-icon tabindex="0" :aria-label="benchmarkLabel"><InfoFilled /></el-icon></el-tooltip></div><el-button v-if="canExport" :icon="Download" :loading="exporting" :disabled="loading || !data.pagination.total" @click="exportRows">导出 Excel</el-button></header>
         <el-table :key="`${applied.view}:${applied.sortBy}:${applied.sortOrder}`" :data="data.rows" :row-key="rowKey" stripe :max-height="620" empty-text="暂无符合条件的销售数据" :default-sort="{ prop: applied.sortBy, order: applied.sortOrder === 'asc' ? 'ascending' : 'descending' }" @sort-change="changeSort">
@@ -306,11 +341,17 @@ onBeforeUnmount(() => { ++requestSequence })
         </el-table>
         <footer class="table-pagination"><span>{{ number(data.pagination.total || 0) }} 条</span><el-pagination :current-page="applied.page" :page-size="applied.pageSize" :page-sizes="[20, 50, 100]" :total="data.pagination.total || 0" background layout="sizes, prev, pager, next" :pager-count="5" @current-change="changePage" @size-change="changePageSize" /></footer>
       </section>
+      </el-collapse-item>
+      </el-collapse>
     </template>
   </div>
 </template>
 
 <style scoped>
+.profit-metrics.customer-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}@media(max-width:820px){.profit-metrics.customer-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.analysis-charts{display:grid;grid-template-columns:minmax(280px,1fr) minmax(0,2fr);gap:12px}.chart-panel{min-width:0}.chart-panel header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:16px;flex-wrap:wrap}.chart-panel h2{font-size:16px;margin:0}.analysis-chart{height:350px;width:100%}.analysis-details{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:0 16px}.analysis-details :deep(.el-collapse-item__header){font-size:15px;font-weight:600}.analysis-details .panel{border:0;box-shadow:none}.analysis-details :deep(.el-collapse-item__content){padding-bottom:12px}@media(max-width:900px){.analysis-charts{grid-template-columns:1fr}}
+
 .profit-view-navigation { display: flex; justify-content: flex-end; padding: 12px 16px; margin-bottom: 16px; background: var(--surface, #fff); border: 1px solid var(--border, #e5e7eb); border-radius: 8px; }
 .profit-view-navigation :deep(.el-segmented) { max-width: 100%; }
 .sales-profit-page {

@@ -37,6 +37,19 @@ def source_fixture():
                 counts=counts, pending=pending, rows=rows, codes=['A', 'B'])
 
 
+class MonthlyDatabaseRoutingTests(unittest.TestCase):
+    def test_monthly_review_uses_shared_ads_not_legacy_profit_preview(self):
+        from app.db import sales_profit as database
+        sentinel = object()
+        def shared_ads():
+            yield sentinel
+        with patch.object(database.settings, 'BI_QUERY_SOURCE', 'ads'), patch.object(database, 'get_ads_db', side_effect=shared_ads) as shared, patch.object(database, 'get_sales_profit_db', side_effect=AssertionError('legacy preview must not be used')):
+            reader = database.get_monthly_profit_db()
+            self.assertIs(next(reader), sentinel)
+            reader.close()
+            shared.assert_called_once()
+
+
 class MonthlySourceTests(unittest.TestCase):
     def test_cost_addition_reclassifies_whole_order_before_filters(self):
         source = source_fixture()
@@ -149,7 +162,7 @@ class MonthlyAdsReadTests(unittest.TestCase):
                 self.publish(db, version=version)
             db.query(AdsMonthlyProfitSource).filter_by(data_version='other-month').update({'month':'2026-08'})
             db.commit()
-        with patch('app.jobs.build_monthly_profit_ads.require_sales_profit_build_session_factory', return_value=sessionmaker(bind=self.engine)):
+        with patch('app.jobs.build_monthly_profit_ads.require_monthly_profit_build_session_factory', return_value=sessionmaker(bind=self.engine)):
             prune_month('2026-09')
         with Session(self.engine) as db:
             self.assertEqual({r.data_version for r in db.query(AdsMonthlyProfitSource)}, {'v2','v3','other-month'})
@@ -160,7 +173,7 @@ class MonthlyAdsReadTests(unittest.TestCase):
         from sqlalchemy.orm import sessionmaker
         with Session(self.engine) as db:
             self.publish(db)
-        with patch('app.jobs.build_monthly_profit_ads.require_sales_profit_build_session_factory', return_value=sessionmaker(bind=self.engine)):
+        with patch('app.jobs.build_monthly_profit_ads.require_monthly_profit_build_session_factory', return_value=sessionmaker(bind=self.engine)):
             version = repack_month('2026-09')
         with Session(self.engine) as db:
             self.assertEqual(db.query(AdsMonthlyProfitSku).filter_by(data_version=version).count(), 2)

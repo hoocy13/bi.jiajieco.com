@@ -393,9 +393,9 @@ onMounted(() => {
         <section class="panel inventory-detail-table-panel">
           <header class="valuation-panel-header">
             <div class="valuation-panel-heading"><h2 class="valuation-detail-title">{{ tab === 'total' ? '总库存' : '分仓库存' }}价格明细<span class="panel-source">{{ integer(result.pagination.total) }} 行</span></h2></div>
-            <div class="header-actions valuation-detail-actions">
-              <el-button v-if="auth.hasPermission('data.export')" :icon="'Download'" @click="exportRows">导出 Excel</el-button>
-              <el-button :icon="inventoryDetailsOpen ? 'ArrowUp' : 'ArrowDown'" :aria-expanded="inventoryDetailsOpen"
+            <div class="header-actions">
+              <el-button class="bi-secondary-action" v-if="auth.hasPermission('data.export')" :icon="'Download'" @click="exportRows">导出 Excel</el-button>
+              <el-button class="bi-secondary-action" :icon="inventoryDetailsOpen ? 'ArrowUp' : 'ArrowDown'" :aria-expanded="inventoryDetailsOpen"
                 aria-controls="inventory-valuation-details" @click="inventoryDetailsOpen = !inventoryDetailsOpen">
                 {{ inventoryDetailsOpen ? '收起明细' : '展开明细' }}
               </el-button>
@@ -507,19 +507,6 @@ onMounted(() => {
 .editor-actions-spacer { flex: 1; }
 .import-guide { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 .header-actions { display: flex; align-items: center; gap: 8px; }
-.valuation-detail-actions :deep(.el-button) {
-  --el-button-text-color: color-mix(in srgb, var(--el-text-color-secondary) 65%, var(--el-text-color-primary));
-  --el-button-bg-color: transparent;
-  --el-button-border-color: var(--el-border-color-extra-light);
-  --el-button-hover-text-color: var(--el-text-color-primary);
-  --el-button-hover-bg-color: var(--el-fill-color-light);
-  --el-button-hover-border-color: var(--el-border-color-light);
-  font-weight: 400;
-}
-.valuation-detail-actions :deep(.el-button:focus-visible) {
-  outline: 2px solid var(--el-color-primary);
-  outline-offset: 2px;
-}
 
 .inventory-valuation-page .valuation-panel-header { min-height: 72px; padding: 12px 18px; align-items: center; }
 .valuation-panel-heading { min-width: 225px; }

@@ -2,11 +2,29 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import http from '../../api/http'
+import ThemedChart from '../common/ThemedChart.vue'
+import { use } from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
+import { PieChart, BarChart } from 'echarts/charts'
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+use([CanvasRenderer, PieChart, BarChart, GridComponent, LegendComponent, TooltipComponent])
+import { useAuthStore } from '../../stores/auth'
+const auth = useAuthStore()
 import { Search, RefreshLeft } from '@element-plus/icons-vue'
 
 const route = useRoute(), router = useRouter()
 const data = ref(null), error = ref(''), loading = ref(false)
-const expanded = ref([]), repair = ref('')
+const expanded = ref(route.query.detail ? ['details'] : []), repair = ref('')
+const missingVisible = ref(route.query.missing === '1'), missingKeyword = ref('')
+const missingRows = computed(() => (data.value?.missing_goods || []).filter(r => `${r.code} ${r.name}`.toLowerCase().includes(missingKeyword.value.toLowerCase())))
+function exportMissing() {
+ const quote = v => '"' + String(v ?? '').replaceAll('"', '""').replace(/^[=+@-]/, ' $&') + '"'
+ const csv = [['商品编号','商品名称','分类','净数量','净销售额（元）','核算价'], ...missingRows.value.map(r => [r.code,r.name,r.kind,r.quantity,r.net_sales,''])].map(r => r.map(quote).join(',')).join('\r\n')
+ const url = URL.createObjectURL(new Blob(['\ufeff'+csv], {type:'text/csv;charset=utf-8'})); const a = document.createElement('a'); a.href=url; a.download=`缺核算价-${filters.value.month}-${filters.value.kind || '全部'}.csv`; a.click(); URL.revokeObjectURL(url)
+}
+const coverageOption = computed(() => ({ tooltip:{trigger:'item',formatter:p => `${p.name}：${money(p.value)} 元`}, legend:{bottom:0}, color:['#527f2e','#e4ad54','#a9b2bf'], series:[{type:'pie',radius:['52%','73%'],center:['50%','44%'],label:{show:false},data:(data.value?.buckets || []).map(b => ({name:b.name,value:Math.max(0,b.net_sales)}))}]}))
+const channelOption = computed(() => { const rows=(data.value?.channel_overview || []).filter(r => r.calculable).slice(0,12).reverse(); return {tooltip:{trigger:'axis',formatter:ps => `${ps[0].name}<br/>可计算毛利：${money(ps[0].value)} 元`},grid:{left:12,right:70,top:12,bottom:25,containLabel:true},xAxis:{type:'value',axisLabel:{formatter:v => Math.abs(v) < 10000 ? `${money(v)}元` : `${wan(v)}万`}},yAxis:{type:'category',data:rows.map(r=>r.name),axisLabel:{width:175,overflow:'truncate'}},series:[{type:'bar',barMaxWidth:20,data:rows.map(r=>({value:r.profit,itemStyle:{color:r.profit<0?'#ca5362':'#527f2e'}}))}]} })
+function channelClick(p) { expanded.value=['details']; change({channel:p.name,detail:'product',bucket:'规则可计算订单',keyword:''}) }
 function openDetails(bucket = '规则可计算订单') { expanded.value = ['details']; repair.value = ''; change({ bucket, detail: bucket === '待核订单' ? 'orders' : 'product', keyword: '' }) }
 let sequence = 0
 const now = new Date()
@@ -17,13 +35,19 @@ function search() { if (searchForm.month) change({ month: searchForm.month, kind
 function reset() { router.push({ path: route.path, query: { view: 'review', month: currentMonth } }) }
 const filters = computed(() => ({ month: /^\d{4}-(0[1-9]|1[0-2])$/.test(String(route.query.month || '')) ? route.query.month : currentMonth, keyword: String(route.query.keyword || ''), kind: ['正装', '小样'].includes(route.query.kind) ? route.query.kind : '', channel: String(route.query.channel || ''), view: ['product', 'orders'].includes(route.query.detail) ? route.query.detail : 'channel', bucket: ['缺成本订单', '待核订单'].includes(route.query.bucket) ? route.query.bucket : '规则可计算订单', page: Math.max(1, Number(route.query.page) || 1), page_size: 50, sort_by: ['name', 'net_sales', 'quantity', 'cost', 'profit', 'margin'].includes(route.query.sort_by) ? route.query.sort_by : 'profit', sort_order: route.query.sort_order === 'asc' ? 'asc' : 'desc' }))
 const money = (v) => v == null ? '-' : Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-const wan = (v) => money(Number(v) / 10000)
+const smallProfit = computed(() => data.value?.has_calculable && Math.abs(data.value.summary.profit) < 50)
+const wan = (v) => {
+  if (v == null) return '-'
+  const amount = Number(v)
+  if (amount !== 0 && Math.abs(amount) < 50) return amount < 0 ? '(-0.01, 0)' : '＜0.01'
+  return money(amount / 10000)
+}
 const percent = (v) => v == null ? '-' : `${Number(v).toFixed(1)}%`
 function change(values) { if (values.detail || values.keyword) expanded.value = ['details']; router.push({ path: route.path, query: { ...route.query, page: '1', ...values, view: 'review' } }) }
 function sort({ prop, order }) { change({ sort_by: prop || 'profit', sort_order: order === 'ascending' ? 'asc' : 'desc' }) }
 function drill(row) { if (filters.value.view === 'channel') change({ channel: row.code, detail: 'product' }) }
 async function load() {
-  const id = ++sequence; loading.value = true; error.value = ''; data.value = null; Object.assign(searchForm, { month: filters.value.month, kind: filters.value.kind, channel: filters.value.channel })
+  const id = ++sequence; loading.value = true; error.value = ''; Object.assign(searchForm, { month: filters.value.month, kind: filters.value.kind, channel: filters.value.channel })
   try { const response = await http.get('/sales/profit-analysis/monthly-review', { params: filters.value, timeout: 180000 }); if (id === sequence) data.value = response.data }
   catch (e) { if (id === sequence) error.value = typeof e.response?.data?.detail === 'string' ? e.response.data.detail : '试算加载失败，请重试' }
   finally { if (id === sequence) loading.value = false }
@@ -38,7 +62,7 @@ watch(() => route.fullPath, load, { immediate: true })
       <el-select v-model="searchForm.kind" placeholder="全部分类" aria-label="筛选货品分类" style="width:150px"><el-option label="全部分类" value="" /><el-option label="正装" value="正装" /><el-option label="小样" value="小样" /></el-select>
       <el-select v-model="searchForm.channel" filterable clearable placeholder="全部渠道" aria-label="筛选渠道" style="width:230px"><el-option v-for="c in (data?.channels || [])" :key="c" :label="c" :value="c" /></el-select>
       <el-button type="primary" :icon="Search" :loading="loading" @click="search">查询</el-button><el-tooltip content="重置本月"><el-button :icon="RefreshLeft" circle aria-label="重置本月" @click="reset" /></el-tooltip>
-      <span v-if="data?.updated_at">数据更新时间 {{ data.updated_at }}</span>
+      <span v-if="data?.updated_at">数据更新时间 {{ String(data.updated_at).slice(0, 10) }}</span>
     </section>
     <header class="review-heading">
       <div><div class="eyebrow">月度经营</div><h1>{{ title }}</h1></div>
@@ -47,21 +71,26 @@ watch(() => route.fullPath, load, { immediate: true })
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
     <template v-if="data">
       <el-alert v-if="data.empty" title="所选月份暂无已同步销售数据" type="info" :closable="false" />
-      <el-alert title="仅展示规则可计算部分，非公司完整利润；待核及缺成本订单已整单隔离。" type="warning" :closable="false" show-icon />
+      <el-alert title="仅展示规则可计算部分，非公司完整利润；待核及缺成本订单已整单隔离。" type="warning" show-icon />
       <section class="review-cards">
-        <article class="primary"><span>可计算部分估算毛利（万元）</span><strong>{{ wan(data.summary.profit) }}</strong><span>对应毛利率 {{ percent(data.summary.margin) }}</span></article>
+        <article class="primary"><span>可计算部分估算毛利（{{ smallProfit ? '元' : '万元' }}）</span><strong>{{ data.has_calculable ? (smallProfit ? money(data.summary.profit) : wan(data.summary.profit)) : '暂无法计算' }}</strong><span>对应毛利率 {{ percent(data.summary.margin) }}</span></article>
         <article><span>可计算销售占本月销售比</span><strong>{{ percent(data.sales_coverage?.net_share) }}</strong><span>可计算 {{ wan(data.sales_coverage?.eligible_net_sales) }} / {{ filters.kind || filters.channel ? '当前范围' : '本月' }} {{ wan(data.sales_coverage?.total_net_sales) }} 万元</span></article>
-        <article v-for="b in data.buckets.filter(b => b.name !== '规则可计算订单')" :key="b.name"><span>{{ b.name }}净销售额（万元）</span><strong>{{ wan(b.net_sales) }}</strong><span><template v-if="b.orders != null">{{ Number(b.orders).toLocaleString() }} 个订单 · </template>暂不计毛利</span></article>
+        <article v-for="b in data.buckets.filter(b => b.name !== '规则可计算订单')" :key="b.name"><span>{{ b.name }}净销售额（万元）</span><strong>{{ wan(b.net_sales) }}</strong><div class="metric-footer"><span>{{ b.orders == null ? '暂不计毛利' : Number(b.orders).toLocaleString() + ' 个订单' }}</span><el-button v-if="b.name === '缺成本订单'" link type="primary" @click="missingVisible = true">缺价商品 {{ data.repair_summary?.missing_skus || 0 }} →</el-button><el-button v-else link type="primary" @click="openDetails('待核订单')">查看订单 →</el-button></div></article>
       </section>
-      <section class="review-panel">
-        <h2>正装与小样 <span>仅纳入可计算订单</span></h2>
-        <div class="type-grid"><article v-for="t in data.types" :key="t.name" @click="change({ kind: t.name, bucket: '规则可计算订单', detail: 'channel' })" tabindex="0" @keydown.enter="change({ kind: t.name, bucket: '规则可计算订单', detail: 'channel' })">
-          <header><h3>{{ t.name }}</h3><el-tag :type="t.profit < 0 ? 'danger' : 'success'">{{ percent(t.margin) }}</el-tag></header>
-          <strong :class="{ negative: t.profit < 0 }">{{ wan(t.profit) }} <small>万元</small></strong>
-          <div class="profit-track"><i :class="{ negative: t.profit < 0 }" :style="{ width: `${Math.min(100, Math.abs(t.profit) / Math.max(...data.types.map(t => Math.abs(t.profit)), 1) * 100)}%` }" /></div>
-          <p>纳入计算销售额 {{ wan(t.net_sales) }} 万元 · 查看渠道 →</p>
-        </article></div>
+      <section class="overview-charts">
+        <article class="review-panel coverage-panel"><h2>本月销售 · 成本覆盖</h2><ThemedChart :option="coverageOption" autoresize class="coverage-chart" /></article>
+        <article class="review-panel"><div class="review-toolbar"><h2>渠道毛利</h2><el-button text @click="expanded = ['details']; change({detail:'channel',bucket:'规则可计算订单'})">全部渠道 →</el-button></div><ThemedChart v-if="data.channel_overview?.some(r => r.calculable)" :option="channelOption" autoresize class="channel-chart" @click="channelClick" /><el-empty v-else description="当前范围缺少完整成本，暂无法计算渠道毛利" /></article>
       </section>
+      <section class="review-panel category-panel">
+        <h2>分类毛利</h2>
+        <div class="category-labels"><span>货品分类</span><span>净销售额 / 万元</span><span>可计算毛利 / 万元</span><span>操作</span></div>
+        <article v-for="t in data.type_overview" :key="t.name" class="category-row">
+          <div class="category-name"><b>{{ t.name }}</b><el-tag size="small" :type="t.calculable ? 'success' : 'warning'">{{ t.calculable ? percent(t.margin) : t.missing_skus ? '缺成本' : '暂无可计算订单' }}</el-tag></div>
+          <strong>{{ wan(t.total_sales) }}</strong><strong :class="{ 'unavailable': !t.calculable, negative: t.calculable && t.profit < 0 }">{{ t.calculable ? wan(t.profit) : '暂无法计算' }}</strong>
+          <div class="category-actions"><el-button @click="change({kind:t.name,detail:'channel'}); expanded=['details']">渠道明细</el-button><el-button v-if="t.missing_skus" plain type="primary" @click="change({kind:t.name,missing:'1'}); missingVisible=true">补价 {{ t.missing_skus }}</el-button></div>
+        </article>
+      </section>
+      <el-drawer append-to-body v-model="missingVisible" title="缺核算价商品" @closed="route.query.missing && change({missing:undefined})" size="min(1000px, 96vw)"><div class="review-toolbar"><el-select v-model="searchForm.kind" aria-label="缺价商品分类" style="width:150px" @change="v => change({kind:v})"><el-option label="全部分类" value="" /><el-option label="正装" value="正装" /><el-option label="小样" value="小样" /></el-select><el-input v-model="missingKeyword" placeholder="商品编号 / 名称" style="width:220px" clearable /><el-button v-if="auth.hasPermission('data.export')" @click="exportMissing">导出缺价清单</el-button></div><p>共 {{ missingRows.length }} 个商品 · {{ filters.month }}{{ filters.channel ? ' · ' + filters.channel : '' }}</p><el-table :data="missingRows" max-height="600" :default-sort="{prop:'net_sales',order:'descending'}"><el-table-column prop="code" label="商品编号" width="160" sortable /><el-table-column prop="name" label="商品名称" min-width="230" /><el-table-column prop="kind" label="分类" width="90" /><el-table-column prop="quantity" label="净数量" width="100" sortable /><el-table-column prop="net_sales" label="净销售额（元）" width="165" sortable align="right"><template #default="{row}">{{ money(row.net_sales) }}</template></el-table-column></el-table><p class="scope-note">此清单只列本身缺核算价的商品，包含待核订单；补价后，仍需整单成本齐全且无需待核，才纳入毛利。</p><el-button type="primary" @click="router.push('/inventory/valuation')">前往核算价维护</el-button></el-drawer>
       <el-collapse v-model="expanded" class="review-detail-collapse"><el-collapse-item name="details" title="经营下钻">
       <section class="review-panel">
         <div class="review-toolbar"><h2>{{ filters.view === 'orders' ? '待核订单' : '经营下钻' }}</h2>
@@ -108,6 +137,10 @@ watch(() => route.fullPath, load, { immediate: true })
 </template>
 
 <style scoped>
+.metric-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.metric-footer .el-button{font-size:12px}.category-panel h2{margin-bottom:16px}.category-labels,.category-row{display:grid;grid-template-columns:1fr 1fr 1.1fr 210px;align-items:center;gap:16px}.category-labels{color:var(--muted);font-size:12px;padding:0 0 10px}.category-labels>span:last-child{text-align:right}.category-row{padding:18px 0;border-top:1px solid var(--border)}.category-row:last-child{padding-bottom:4px}.category-row strong{font-size:21px;font-variant-numeric:tabular-nums;font-weight:600}.category-row .unavailable{color:var(--muted);font-size:16px;font-weight:400}.category-name{display:flex;align-items:center;gap:12px}.category-name b{font-size:16px}.category-actions{display:flex;justify-content:flex-end;gap:8px}.category-actions .el-button+.el-button{margin-left:0}.coverage-panel{display:flex;flex-direction:column}.coverage-chart{flex:1;min-height:310px}.review-panel{border-radius:8px!important}.review-cards article{border-top-width:1px!important}.review-cards .primary{background:var(--surface)!important;border-color:var(--border)!important;border-left:4px solid var(--profit-accent)!important}.review-cards .primary strong{color:var(--theme-strong)!important}.review-cards .primary span{color:var(--muted)!important}@media(max-width:760px){.category-labels{display:none}.category-row{grid-template-columns:1fr 1fr;gap:12px}.category-actions{justify-content:flex-start}.category-row strong{font-size:18px}}
+
+.overview-charts{display:grid;grid-template-columns:minmax(280px,1fr) minmax(0,2fr);gap:12px}.coverage-chart{height:310px}.channel-chart{height:350px}.coverage-actions{display:flex;justify-content:center;flex-wrap:wrap}.type-grid{margin-top:0!important}.type-grid article{background:var(--surface)!important}.review-heading{min-height:78px!important}.review-cards .primary strong{font-size:28px}@media(max-width:900px){.overview-charts{grid-template-columns:1fr}}
+
 .review-heading-pages{border:0;padding:0;margin-left:auto}.review-detail-collapse{border:1px solid var(--border);border-radius:6px;background:var(--surface);padding:0 16px}.review-detail-collapse :deep(.el-collapse-item__header){font-size:15px;font-weight:600}.review-detail-collapse :deep(.el-collapse-item__content){padding-bottom:8px}.review-cards .el-button{align-self:flex-start;padding:0;height:auto}.repair-steps{padding-left:22px;line-height:1.9}.repair-steps li{margin:12px 0}@media(max-width:720px){.review-heading{flex-wrap:wrap}.review-heading-pages{width:100%;margin-left:0}}
 .monthly-profit-review{--profit-accent:var(--theme-primary);display:grid;gap:12px;min-width:0;color:var(--text);--el-color-primary:var(--theme-primary)}
 .month-filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px!important}.month-filters>span{font-size:12px;color:var(--muted);margin-left:auto}

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.ods import create_ods_engine
-from app.db.sales_profit import require_sales_profit_build_session_factory
+from app.db.ads import require_ads_build_session_factory as require_monthly_profit_build_session_factory
 from app.db.session import SessionLocal
 from app.models.ads import AdsPublishBatch
 from app.models.monthly_profit import AdsMonthlyProfitSource, AdsMonthlyProfitSku
@@ -24,7 +24,7 @@ from app.services.monthly_profit_review import review_data
 
 
 def initialize_schema():
-    engine = require_sales_profit_build_session_factory().kw['bind']
+    engine = require_monthly_profit_build_session_factory().kw['bind']
     for model in (AdsPublishBatch, AdsMonthlyProfitSource, AdsMonthlyProfitSku):
         model.__table__.create(engine, checkfirst=True)
 
@@ -66,7 +66,7 @@ def reconcile(source, reference, known, version):
 
 def build_month(month):
     start, end = month_period(month)
-    factory = require_sales_profit_build_session_factory()
+    factory = require_monthly_profit_build_session_factory()
     version = 'monthly-profit-'+month.replace('-', '')+'-'+uuid4().hex
     created = datetime.now(UTC).replace(tzinfo=None)
     with factory() as writer:
@@ -130,7 +130,7 @@ def build_month(month):
 
 def repack_month(month):
     """Re-encode an already reconciled source without rescanning business data."""
-    with require_sales_profit_build_session_factory()() as db:
+    with require_monthly_profit_build_session_factory()() as db:
         previous = db.execute(select(AdsMonthlyProfitSource).join(AdsPublishBatch,
             AdsPublishBatch.data_version == AdsMonthlyProfitSource.data_version).where(
                 AdsPublishBatch.dataset == DATASET, AdsPublishBatch.status == 'ready',
@@ -159,7 +159,7 @@ def repack_month(month):
 
 
 def prune_month(month):
-    with require_sales_profit_build_session_factory()() as db:
+    with require_monthly_profit_build_session_factory()() as db:
         versions = db.execute(select(AdsPublishBatch).join(AdsMonthlyProfitSource,
             AdsPublishBatch.data_version == AdsMonthlyProfitSource.data_version).where(
                 AdsPublishBatch.dataset == DATASET, AdsPublishBatch.status == 'ready',

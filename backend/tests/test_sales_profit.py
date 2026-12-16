@@ -60,6 +60,19 @@ class SalesProfitCalculationTest(unittest.TestCase):
         self.assertEqual(rows[0]["price_effect_amount"], Decimal("-30"))
         self.assertAlmostEqual(float(rows[0]["price_delta_rate"]), -27.27272727)
 
+    def test_price_overview_aggregates_full_scope_and_keeps_channels(self):
+        rows = [dict(customer_code='C', customer_name='Customer', channel='X', sale_amount=Decimal('80'), price_delta=Decimal('-2'), price_effect_amount=Decimal('-20')),
+                dict(customer_code='C', customer_name='Customer', channel='Y', sale_amount=Decimal('120'), price_delta=Decimal('2'), price_effect_amount=Decimal('20')),
+                dict(customer_code='D', customer_name='Other', channel='X', sale_amount=Decimal('30'), price_delta=None, price_effect_amount=None)]
+        result = service.price_overview(rows)
+        self.assertEqual(result['customers_total'], 2)
+        self.assertEqual(result['effect'], 0)
+        self.assertEqual({r['channel'] for r in result['customers']}, {'X', 'Y'})
+        directions = {r['name']: r for r in result['directions']}
+        self.assertEqual(directions['below']['sale_amount'], 80)
+        self.assertEqual(directions['above']['sale_amount'], 120)
+        self.assertEqual(directions['unmatched']['sale_amount'], 30)
+
     def test_returns_are_excluded_from_profit_and_price(self):
         rows = self.enriched([source_row(
             quantity="8", amount="76", sale_quantity="10", sale_amount="100",
@@ -321,6 +334,20 @@ class SalesProfitApiTest(unittest.TestCase):
         self.assertEqual(second.status_code, 200, second.text)
         self.assertEqual(second.json()["data"]["pagination"]["total"], 4)
         self.assertEqual(second.json()["data"]["rows"][0]["product_code"], "00008")
+
+    def test_optional_scope_matches_summary_and_filters(self):
+        self.db.execute(text("INSERT INTO `渠道列表` VALUES ('线上 A', '销售 A', '运营部线上渠道', '抖音')"))
+        self.db.execute(text("UPDATE ads_sales_profit_daily SET channel = '线上 A', product_type = '小样' WHERE item_id = 0"))
+        self.db.commit()
+        self.assertNotIn("scope_breakdown", self.get().json()["data"])
+
+        data = self.get(include_scope=True).json()["data"]
+        scopes = {(row["channel_type"], row["product_type"]): row for row in data["scope_breakdown"]}
+        self.assertEqual(set(scopes), {("线上", "小样"), ("线下", "正装")})
+        for metric in ("estimated_profit", "priced_amount", "missing_cost_amount"):
+            self.assertEqual(sum(row[metric] for row in scopes.values()), data["summary"][metric])
+        filtered = self.get(include_scope=True, channel_type="online", product_type="小样").json()["data"]
+        self.assertEqual(filtered["scope_breakdown"], [scopes["线上", "小样"]])
 
     def test_default_types_and_all_sentinel(self):
         self.db.execute(text("UPDATE ads_sales_profit_daily SET product_type='其他' WHERE item_id=11"))

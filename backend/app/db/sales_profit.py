@@ -45,7 +45,9 @@ def get_monthly_profit_db():
     if settings.BI_QUERY_SOURCE != 'ads':
         yield None
         return
-    yield from get_sales_profit_db()
+    # Monthly sources are published to shared ADS, independently of the legacy
+    # sales-profit preview database used by the detailed analysis pages.
+    yield from get_ads_db()
 
 
 def require_sales_profit_build_session_factory() -> sessionmaker[Session]:

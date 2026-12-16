@@ -4,8 +4,8 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
-from app.services.quarterly_profit import profit_period, quarterly_profit
 import xlsxwriter
+from app.services.quarterly_profit import profit_period, quarterly_profit
 
 from app.api.deps import require_permission
 from app.api.routers.inventory_valuation import current_prices
@@ -108,8 +108,9 @@ def profit_analysis(
     params: AnalysisParams = Depends(analysis_params),
     ads: Session = Depends(get_sales_profit_db), ods: Session = Depends(get_ods_db),
     admin: Session = Depends(get_db),
+    include_scope: bool = False,
 ) -> dict:
-    return ok(analyze(ads, ods, current_prices(admin), params))
+    return ok(analyze(ads, ods, current_prices(admin), params, include_scope=include_scope))
 
 
 @router.get("/export", dependencies=[Depends(require_permission("data.export"))])
