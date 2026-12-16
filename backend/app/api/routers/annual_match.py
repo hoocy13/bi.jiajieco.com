@@ -30,7 +30,29 @@ class BanGame(BaseModel):
     blue: list[str] = Field(default_factory=list, max_length=10)
 
 
+class Performance(BaseModel):
+    player_id: str
+    hero: str = Field(min_length=1, max_length=20)
+    kills: int = Field(ge=0, le=999)
+    deaths: int = Field(ge=0, le=999)
+    assists: int = Field(ge=0, le=999)
+    rating: float = Field(ge=0, le=20)
+    gold: int = Field(ge=0, le=999999)
+    damage: float = Field(ge=0, le=99999)
+    taken: float = Field(ge=0, le=99999)
+    participation: float = Field(ge=0, le=100)
+    mvp: bool = False
+
+
+class GameReport(BaseModel):
+    game: int = Field(ge=1, le=5)
+    winner: str
+    duration: str = Field(pattern=r'^\d{1,3}:[0-5]\d$')
+    players: list[Performance] = Field(min_length=10, max_length=10)
+
+
 class Command(BaseModel):
+    reports: list[GameReport] | None = Field(default=None, max_length=5)
     revision: int = Field(ge=0)
     players: list[Player] | None = Field(default=None, max_length=200)
     id: str | None = None
@@ -61,7 +83,7 @@ def get_state(mode: Mode):
 
 
 @router.post('/{mode}/{action}')
-def command(mode: Mode, action: Literal['save', 'draw', 'draw-all', 'lock', 'lock-all', 'discard', 'discard-all', 'replace', 'next-round', 'tournament-generate', 'tournament-score', 'tournament-demo', 'tournament-challenge', 'tournament-upgrade', 'tournament-public', 'tournament-restore', 'tournament-abandon', 'tournament-rename', 'tournament-captain', 'tournament-playin', 'tournament-pair', 'tournament-bye', 'tournament-random-pairing', 'tournament-random-second', 'tournament-random-playin', 'tournament-random-qualifier', 'tournament-random-semi', 'tournament-reset-pairing', 'tournament-reset-qualifier'], body: Command, user: User = Depends(get_current_user)):
+def command(mode: Mode, action: Literal['save', 'draw', 'draw-all', 'lock', 'lock-all', 'discard', 'discard-all', 'replace', 'next-round', 'tournament-generate', 'tournament-score', 'tournament-reports', 'tournament-demo', 'tournament-challenge', 'tournament-upgrade', 'tournament-public', 'tournament-restore', 'tournament-abandon', 'tournament-rename', 'tournament-captain', 'tournament-playin', 'tournament-pair', 'tournament-bye', 'tournament-random-pairing', 'tournament-random-second', 'tournament-random-playin', 'tournament-random-qualifier', 'tournament-random-semi', 'tournament-reset-pairing', 'tournament-reset-qualifier'], body: Command, user: User = Depends(get_current_user)):
     if action == 'save' and body.players is None:
         raise HTTPException(422, '缺少人员配置')
     try:

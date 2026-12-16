@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import QRCode from 'qrcode'
 import { annualOpeningSchedule, compareAnnualOpeningSchedule } from '../../utils/annualOpeningSchedule'
+import AnnualMatchDetail from '../../components/AnnualMatchDetail.vue'
 import AnnualTournament from '../../components/AnnualTournament.vue'
 import AnnualPairingDraw from '../../components/AnnualPairingDraw.vue'
 import AnnualEventMusic from '../../components/AnnualEventMusic.vue'
@@ -294,7 +295,29 @@ function sourceName(source) {
   return teams.value[match(id)?.winner]?.name || (match(id)?.stage === 'semi' ? '1/2待定' : '待定')
 }
 function ready(match) { if(match.stage==='semi'&&data.value?.tournament.qualification_mode==='four-paired'&&!finalistTeamIds(data.value.tournament).every(Boolean))return false; return match.sources.every(s => !/待定|待选择/.test(sourceName(s))) }
-const labels = { playin: '突围挑战赛', opening: '首轮赛', second: '四强争夺赛', qualifier: '四强突围赛', semi: '半决赛', final: '决赛' }
+const detailId = ref('')
+const detailMatch = computed(() => data.value?.tournament.matches.find(m=>m.id===detailId.value))
+const detailOpen = computed({
+  get: () => !!detailMatch.value,
+  set: value => { if (!value) detailId.value = '' }
+})
+function sidesOf(m) {
+  return m.sources.map(source => {
+    const name = sourceName(source)
+    return data.value.tournament.teams.find(t => t.name===name && t.drawn!==false)
+  })
+}
+function lostSide(match, index) {
+  const team = sidesOf(match)[index]
+  return { 'lost-side': !!match.winner && !!team && team.id !== match.winner }
+}
+const spotlight = computed(() => {
+  const m = currentMatch.value
+  if (!m || !sidesOf(m).every(Boolean) || !data.value.tournament.generated) return null
+  return { match:m, teams:sidesOf(m), schedule:annualOpeningSchedule(m),
+    title:m.winner ? '冠军赛果' : m.score_a || m.score_b ? '正在比赛' : '下一场' }
+})
+const labels = { playin: '突围挑战赛', opening: '首轮赛', second: '10进5', qualifier: '四强突围赛', semi: '半决赛', final: '决赛' }
 async function load() {
   if (drawing.value || pairingBusy.value) return
   controller?.abort()
@@ -327,7 +350,7 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
     <header class="public-header"><a class="event-brand" href="#" @click.prevent="backToTop"><strong>王者荣耀</strong><span>5V5 年会赛事</span></a><nav class="main-nav" aria-label="赛事导航"><button v-for="item in menuItems" :key="item.id" :class="{ active: tab === item.id }" :aria-pressed="tab === item.id" @click="selectView(item.id)">{{ item.name }}</button><button @click="rulesVisible = true">赛事规则</button></nav><button class="header-share" @click="share">分享赛事 ↗</button></header>
     <section class="event-hero"><div class="hero-copy"><span class="hero-kicker">王者荣耀 · 年会挑战赛</span><h1>峡谷集结<br><em>向冠军进发</em></h1><p>{{ data?.tournament.team_count || 18 }}支队伍，同场竞逐。</p><div class="hero-actions"><button class="primary-action" @click="selectView('schedule')">查看全赛程 <span>→</span></button><button class="secondary-action" @click="selectView('teams')">参赛队伍</button></div></div></section>
     <el-alert v-if="error" :title="error" type="info" :closable="false"><el-button size="small" @click="load">重新加载</el-button></el-alert>
-    <section v-if="data" ref="matchPanel" class="event-content"><div class="section-heading"><div><span class="heading-mark"></span><h2>{{ tab === 'teams' ? '参赛队伍' : tab === 'matches' ? '比赛列表' : '赛事进程' }}</h2></div><div class="view-switch" aria-label="观赛视图"><button v-for="item in [{id:'schedule',name:'晋级图'},{id:'matches',name:'比赛列表'},{id:'teams',name:'队伍阵容'}]" :key="item.id" :class="{active:tab===item.id}" :aria-pressed="tab===item.id" @click="selectView(item.id)">{{ item.name }}</button></div></div>
+    <section v-if="data" ref="matchPanel" class="event-content"><div class="section-heading"><div><h2>{{ tab === 'teams' ? '参赛队伍' : tab === 'matches' ? '比赛列表' : '赛事进程' }}</h2></div><div class="view-switch" aria-label="观赛视图"><button v-for="item in [{id:'schedule',name:'晋级图'},{id:'matches',name:'比赛列表'},{id:'teams',name:'队伍阵容'}]" :key="item.id" :class="{active:tab===item.id}" :aria-pressed="tab===item.id" @click="selectView(item.id)">{{ item.name }}</button></div></div>
       <div v-if="data.draw_enabled" class="public-draw-bar"><div><b>队伍抽签 · {{ drawProgress }} / {{ drawTotal }} 队</b></div><el-button v-if="hostAllowed" type="primary" :loading="drawing" :disabled="drawing || drawProgress >= drawTotal" @click="enterDraw">{{ drawProgress >= drawTotal ? '本轮队伍已抽齐' : `抽取 ${nextDrawTeam?.id || ''} · 5人` }}</el-button><el-button v-if="drawProgress" class="draw-secondary-button" @click="drawReady=false;tab='draw'">查看最近队伍</el-button></div>
       <div v-if="hostAllowed && (hostLotteryChoices.length || canResetPairing)" class="host-lottery"><span>主持人抽签</span><el-button v-for="item in hostLotteryChoices" :key="item.kind" class="draw-secondary-button" :disabled="!item.ready || pairingBusy || drawing" :loading="pairingBusy" @click="enterHostLottery(item)">{{item.label}}</el-button><el-button v-if="canResetPairing" class="draw-secondary-button" :disabled="pairingBusy || drawing" @click="resetPairing">重置签位，保留队伍</el-button></div>
       <AnnualPairingDraw v-if="tab==='lottery' && pairingChoice" ref="pairingStage" :key="pairingChoice.kind" :kind="pairingChoice.kind" :title="pairingChoice.label" :tournament="data.tournament" :show-names="data.show_names" :busy="pairingBusy" @start="runHostLottery(pairingChoice)" @back="selectView('schedule')" />
@@ -347,8 +370,45 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
       </section>
       <Transition name="spectator-view" mode="out-in" @after-enter="focusCurrentMatch"><div :key="tab" class="view-content" :class="{ revealing }">
       <div v-if="tab === 'matches'" class="stage-filter" aria-label="比赛阶段"><button v-for="item in [{id:'all',name:'全部比赛'}, ...Object.entries(labels).map(([id,name])=>({id,name}))]" :key="item.id" :class="{active:stage===item.id}" :aria-pressed="stage===item.id" @click="stage=item.id">{{ item.name }}</button></div>
-      <AnnualTournament v-if="tab !== 'matches' && tab !== 'draw' && tab !== 'lottery'" :tournament="data.tournament" :view="tab" :screen="true" public-view :hide-names="!data.show_names" />
-      <section v-else-if="tab === 'matches'" class="match-list"><article v-for="m in filteredMatches" :key="m.id" :data-match-id="m.id" :class="{'current-match':m.id===currentMatch?.id, scored:m.score_a || m.score_b}"><header><b>{{ labels[m.stage] }}</b><span>BO{{ m.best_of }} · {{ m.winner ? '已结束' : m.score_a || m.score_b ? '进行中' : ready(m) ? '待开赛' : '待晋级' }}</span></header><template v-for="schedule in [annualOpeningSchedule(m)]" :key="schedule?.date"><p v-if="data.tournament.team_count === 19 && schedule" class="opening-match-time"><time :datetime="schedule.date + 'T18:30:00+08:00'">{{ schedule.label }} 18:30</time><span v-if="m.stage === 'opening'"> · 当晚第 {{ schedule.order }} 场</span></p></template><div><strong>{{ sourceName(m.sources[0]) }}</strong><b>{{ ready(m) ? m.score_a : '—' }} : {{ ready(m) ? m.score_b : '—' }}</b><strong>{{ sourceName(m.sources[1]) }}</strong></div><details v-if="m.bans.some(b=>b.red.length || b.blue.length)"><summary>逐局Ban</summary><p v-for="b in m.bans" :key="b.game">第{{ b.game }}局 · 红方：{{ b.red.join('、') || '无' }} / 蓝方：{{ b.blue.join('、') || '无' }}</p></details></article></section>
+      <button v-if="tab==='schedule' && spotlight" class="spotlight" @click="detailId=spotlight.match.id">
+        <span class="spot-meta"><b>{{ spotlight.title }} · {{ labels[spotlight.match.stage] }}</b>
+          <time v-if="spotlight.schedule">{{ spotlight.schedule.label }} 18:30</time>
+          <small v-else>BO{{ spotlight.match.best_of }}</small>
+        </span>
+        <span class="spot-duel">
+          <template v-for="(team,i) in spotlight.teams" :key="team.id">
+            <b v-if="i">
+              <template v-if="spotlight.match.score_a || spotlight.match.score_b">
+                <span :class="lostSide(spotlight.match,0)">{{ spotlight.match.score_a }}</span> : <span :class="lostSide(spotlight.match,1)">{{ spotlight.match.score_b }}</span>
+              </template>
+              <template v-else>VS</template>
+            </b>
+            <span :class="lostSide(spotlight.match,i)"><strong>{{ team.name }} 队</strong>
+              <span v-if="data.show_names" class="spot-names"><span v-for="player in team.players" :key="player.id">{{ player.name }}<small class="captain-tag" v-if="player.is_captain">队长</small></span></span>
+            </span>
+          </template>
+        </span>
+        <span class="spot-link">比赛详情 →</span>
+      </button>
+      <AnnualTournament :active-stage="currentMatch?.stage" @match-detail="detailId=$event" v-if="tab !== 'matches' && tab !== 'draw' && tab !== 'lottery'" :tournament="data.tournament" :view="tab" :screen="true" public-view :hide-names="!data.show_names" />
+      <section v-else-if="tab === 'matches'" class="match-list">
+        <article v-for="m in filteredMatches" :key="m.id" :data-match-id="m.id" :class="{'current-match':m.id===currentMatch?.id, scored:m.score_a || m.score_b}">
+          <header><b>{{ labels[m.stage] }}</b><span>BO{{ m.best_of }} · {{ m.winner ? '已结束' : m.score_a || m.score_b ? '进行中' : ready(m) ? '待开赛' : '待晋级' }}</span></header>
+          <p v-if="data.tournament.team_count===19 && annualOpeningSchedule(m)" class="opening-match-time">
+            <time :datetime="annualOpeningSchedule(m).date + 'T18:30:00+08:00'">{{ annualOpeningSchedule(m).label }} 18:30</time>
+            <span v-if="m.stage==='opening'"> · 当晚第 {{ annualOpeningSchedule(m).order }} 场</span>
+          </p>
+          <div>
+            <strong :class="lostSide(m,0)">{{ sourceName(m.sources[0]) }}</strong>
+            <b><span :class="lostSide(m,0)">{{ ready(m) ? m.score_a : '—' }}</span> : <span :class="lostSide(m,1)">{{ ready(m) ? m.score_b : '—' }}</span></b>
+            <strong :class="lostSide(m,1)">{{ sourceName(m.sources[1]) }}</strong>
+          </div>
+          <section v-if="data.show_names && sidesOf(m).some(Boolean)" class="match-players">
+            <p v-for="(team,i) in sidesOf(m)" :key="i" :class="lostSide(m,i)"><b>{{ team?.name || '待定' }}</b>{{ team?.players.map(p=>p.name).join('　') }}</p>
+          </section>
+          <button class="detail-link" @click="detailId=m.id">{{ m.reports?.length ? '查看逐局战报' : '比赛详情' }} →</button>
+        </article>
+      </section>
       </div></Transition>
     </section>
     <section v-else-if="!loading && !error" class="empty">正在获取赛事…</section>
@@ -368,11 +428,14 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
         <p class="rules-ownership">本赛事规则最终解释权归主办方所有。</p>
       </div>
     </el-dialog>
+    <el-dialog v-model="detailOpen" destroy-on-close :title="detailMatch ? labels[detailMatch.stage]+' · BO'+detailMatch.best_of : '比赛详情'" width="min(760px, 95vw)">
+      <AnnualMatchDetail v-if="detailMatch" :key="detailMatch.id" :match="detailMatch" :teams="sidesOf(detailMatch)" :show-names="data.show_names" :roles="drawRoles" />
+    </el-dialog>
     <el-dialog v-model="shareVisible" title="分享赛事" width="min(400px, 94vw)"><div class="share-content"><img :src="shareQr" alt="观赛链接二维码" /><p>扫码查看赛程与比赛结果</p><el-button type="primary" @click="copyLink">复制观赛链接</el-button></div></el-dialog>
   </main>
 </template>
 <style scoped>
-.public-event{position:relative;isolation:isolate;min-height:100dvh;padding:0 3vw 44px;background:#0a1624;color:#edf5fc;--el-bg-color:#15273a;--el-text-color-primary:#edf5fc;--el-text-color-regular:#b3c8dd;--el-border-color-lighter:#344d66}.public-event::before,.public-event::after{content:"";position:fixed;inset:64px 0 0;z-index:-1;pointer-events:none;background-image:url('../../assets/annual-tournament-bg.png');background-repeat:no-repeat}.public-event::before{background-size:cover;background-position:center;filter:blur(28px);opacity:.18;transform:scale(1.04)}.public-event::after{background-size:cover;background-position:left top;opacity:.36}.public-header{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:64px;margin:0 -3vw;padding:0 3vw;background:#071421f2;border-bottom:1px solid #6b9bc02b;backdrop-filter:blur(16px)}.event-brand{display:flex;align-items:center;gap:16px;text-decoration:none;color:#eef7ff;white-space:nowrap}.event-brand strong{font-size:23px;letter-spacing:1px}.event-brand>span{font-size:12px;color:#91adc5;padding-left:16px;border-left:1px solid #456078}.main-nav{display:flex;align-self:stretch;gap:30px}.main-nav button{position:relative;background:none;border:0;color:#a9bfd1;font-size:14px;padding:0 4px;cursor:pointer}.main-nav button.active,.main-nav button:hover{color:#c1e6ff}.main-nav button.active::after{content:"";position:absolute;bottom:0;left:0;right:0;height:3px;background:#70bfff;box-shadow:0 0 16px #66b7ff}.header-share,.secondary-action{border:1px solid #547591;background:#142b40aa;color:#d3e9fb;border-radius:3px;padding:10px 18px;cursor:pointer}.event-hero{min-height:clamp(290px,30vw,510px);display:flex;justify-content:flex-end;align-items:center;padding:45px 8% 35px}.hero-copy{max-width:490px;text-shadow:0 2px 24px #07121f}.hero-kicker{font-size:12px;letter-spacing:5px;color:#b0d7f5}.hero-copy h1{font-size:clamp(34px,4vw,72px);line-height:1.18;letter-spacing:4px;margin:22px 0;font-weight:800}.hero-copy h1 em{font-style:normal;color:#b6ddfa}.hero-copy p{font-size:14px;color:#a9c5dc;letter-spacing:2px}.hero-actions{display:flex;gap:14px;margin-top:28px}.primary-action{display:flex;align-items:center;justify-content:space-between;gap:40px;background:#72b7ee;border:1px solid #9ccefa;color:#071d30;font-size:14px;font-weight:650;padding:13px 22px;cursor:pointer;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px)}.primary-action:hover{background:#a0d5ff}.secondary-action:hover,.header-share:hover{background:#234969}.event-content{scroll-margin-top:85px;padding:26px clamp(14px,2vw,32px);border:1px solid #608bb833;background:#091a2bce;backdrop-filter:blur(5px);border-radius:6px}.section-heading,.section-heading>div{display:flex;align-items:center;justify-content:space-between;gap:14px}.section-heading{margin-bottom:26px}.heading-mark{width:4px;height:25px;background:#84c8fb;transform:skew(-12deg)}h2{margin:0;font-size:24px;letter-spacing:2px;font-weight:600}.view-switch{display:flex;gap:8px;border:0;background:transparent}.view-switch button,.stage-filter button{border:0;background:#12283c;color:#9bb8ce;padding:10px 20px;font-size:12px;cursor:pointer}.view-switch button{position:relative;background:transparent;border:0;color:#8faabe}.view-switch button:hover{background:transparent;color:#c5deef}.view-switch button.active{background:transparent;color:#c5e6fb}.view-switch button.active::after{content:"";position:absolute;left:20px;right:20px;bottom:0;height:2px;background:#629dc5;border-radius:2px}.stage-filter{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:22px}.stage-filter button{border:1px solid #354d64;border-radius:3px}.stage-filter button.active{border-color:#84c8fb;color:#c9eaff;background:#254766}.public-event :deep(.tournament.is-screen){display:block}.public-event :deep(.bracket-board){padding-top:18px!important;border:0;background:transparent;border-radius:0}.public-event :deep(.bracket-board::before){display:none}.public-event :deep(.bracket-tree){height:clamp(470px,60vh,860px);flex:none}.public-event :deep(.tournament-summary b){font-size:12px;font-weight:400;color:#a9c1d5}.public-event :deep(.directory-card){background:#14283bda}.public-event :deep(.directory-title){color:#edf5fc}.public-event :deep(.match-card){background:#10263bea;border-color:#42617b}.public-event :deep(.match-card:hover){border-color:#a1d6ff;box-shadow:0 0 18px #56b9ff20}.public-event :deep(.bracket-lines path){stroke:#4f7391}.public-event :deep(.bracket-intro>span:first-child){color:#a1cbe9}.public-event :deep(.final-column .match-card){border-color:#8cc0e5}.match-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.match-list article{background:#12283ce8;border:1px solid #365571;border-radius:5px;padding:18px}.match-list header{display:flex;justify-content:space-between;font-size:12px;color:#9ab8d0}.match-list article>div{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:24px 0}.match-list article>div>b{color:#a7d9ff;white-space:nowrap}.match-list details{font-size:12px;color:#9ab8d0}.empty{padding:80px 0;text-align:center;color:#91a4b6}.quick-actions{position:fixed;right:10px;bottom:30px;display:flex;flex-direction:column;gap:1px;z-index:22;box-shadow:0 5px 24px #0005}.quick-actions button{display:flex;flex-direction:column;align-items:center;gap:3px;border:1px solid #4d709158;background:#10273beb;color:#b5d3e9;padding:10px 8px;cursor:pointer;font-size:10px}.quick-actions button>span{font-size:21px;line-height:1}.quick-actions button:hover{background:#285271}.rules-copy p{line-height:1.9;margin:0 0 18px}.rules-copy b{display:block;color:var(--el-text-color-primary)}.share-content{display:flex;flex-direction:column;align-items:center;gap:12px}.share-content img{width:220px;height:220px}.share-content p{margin:0 0 8px;font-size:13px}button:focus-visible,a:focus-visible{outline:2px solid #b2e1ff;outline-offset:4px}
+.public-event{position:relative;isolation:isolate;min-height:100dvh;padding:0 3vw 44px;background:#0a1624;color:#edf5fc;--el-bg-color:var(--event-control-bg);--el-text-color-primary:#493540;--el-text-color-regular:#645963;--el-border-color-lighter:var(--event-control-border);--el-text-color-secondary:#736672}.public-event::before,.public-event::after{content:"";position:fixed;inset:64px 0 0;z-index:-1;pointer-events:none;background-image:url('../../assets/annual-event-bg-desktop.jpg');background-repeat:no-repeat}.public-event::before{background-size:cover;background-position:center;filter:blur(28px);opacity:.18;transform:scale(1.04)}.public-event::after{background-size:cover;background-position:left top;opacity:.36}.public-header{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:64px;margin:0 -3vw;padding:0 3vw;background:#071421f2;border-bottom:1px solid #6b9bc02b;backdrop-filter:blur(16px)}.event-brand{display:flex;align-items:center;gap:16px;text-decoration:none;color:#eef7ff;white-space:nowrap}.event-brand strong{font-size:23px;letter-spacing:1px}.event-brand>span{font-size:12px;color:#91adc5;padding-left:16px;border-left:1px solid #456078}.main-nav{display:flex;align-self:stretch;gap:30px}.main-nav button{position:relative;background:none;border:0;color:#a9bfd1;font-size:14px;padding:0 4px;cursor:pointer}.main-nav button.active,.main-nav button:hover{color:#c1e6ff}.main-nav button.active::after{content:"";position:absolute;bottom:0;left:0;right:0;height:3px;background:#70bfff;box-shadow:0 0 16px #66b7ff}.header-share,.secondary-action{border:1px solid #547591;background:#142b40aa;color:#d3e9fb;border-radius:3px;padding:10px 18px;cursor:pointer}.event-hero{min-height:clamp(290px,30vw,510px);display:flex;justify-content:flex-end;align-items:center;padding:45px 8% 35px}.hero-copy{max-width:490px;text-shadow:0 2px 24px #07121f}.hero-kicker{font-size:12px;letter-spacing:5px;color:#b0d7f5}.hero-copy h1{font-size:clamp(34px,4vw,72px);line-height:1.18;letter-spacing:4px;margin:22px 0;font-weight:800}.hero-copy h1 em{font-style:normal;color:#b6ddfa}.hero-copy p{font-size:14px;color:#a9c5dc;letter-spacing:2px}.hero-actions{display:flex;gap:14px;margin-top:28px}.primary-action{display:flex;align-items:center;justify-content:space-between;gap:40px;background:#72b7ee;border:1px solid #9ccefa;color:#071d30;font-size:14px;font-weight:650;padding:13px 22px;cursor:pointer;border-radius:12px}.primary-action:hover{background:#a0d5ff}.secondary-action:hover,.header-share:hover{background:#234969}.event-content{scroll-margin-top:85px;padding:26px clamp(14px,2vw,32px);border:1px solid #608bb833;background:#091a2bce;backdrop-filter:blur(5px);border-radius:6px}.section-heading,.section-heading>div{display:flex;align-items:center;justify-content:space-between;gap:14px}.section-heading{margin-bottom:26px}h2{margin:0;font-size:24px;letter-spacing:2px;font-weight:600}.view-switch{display:flex;gap:8px;border:0;background:transparent}.view-switch button,.stage-filter button{border:0;background:#12283c;color:#9bb8ce;padding:10px 20px;font-size:12px;cursor:pointer}.view-switch button{position:relative;background:transparent;border:0;color:#8faabe}.view-switch button:hover{background:transparent;color:#c5deef}.view-switch button.active{background:transparent;color:#c5e6fb}.view-switch button.active::after{content:"";position:absolute;left:20px;right:20px;bottom:0;height:2px;background:#629dc5;border-radius:2px}.stage-filter{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:22px}.stage-filter button{border:1px solid #354d64;border-radius:3px}.stage-filter button.active{border-color:#84c8fb;color:#c9eaff;background:#254766}.public-event :deep(.tournament.is-screen){display:block}.public-event :deep(.bracket-board){padding-top:18px!important;border:0;background:transparent;border-radius:0}.public-event :deep(.bracket-board::before){display:none}.public-event :deep(.bracket-tree){height:clamp(470px,60vh,860px);flex:none}.public-event :deep(.tournament-summary b){font-size:12px;font-weight:400;color:#a9c1d5}.public-event :deep(.directory-card){background:#14283bda}.public-event :deep(.directory-title){color:#edf5fc}.public-event :deep(.match-card){background:#10263bea;border-color:#42617b}.public-event :deep(.match-card:hover){border-color:#a1d6ff;box-shadow:0 0 18px #56b9ff20}.public-event :deep(.bracket-lines path){stroke:#4f7391}.public-event :deep(.bracket-intro>span:first-child){color:#a1cbe9}.public-event :deep(.final-column .match-card){border-color:#8cc0e5}.match-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.match-list article{background:#12283ce8;border:1px solid #365571;border-radius:5px;padding:18px}.match-list header{display:flex;justify-content:space-between;font-size:12px;color:#9ab8d0}.match-list article>div{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:24px 0}.match-list article>div>b{color:#a7d9ff;white-space:nowrap}.match-list details{font-size:12px;color:#9ab8d0}.empty{padding:80px 0;text-align:center;color:#91a4b6}.quick-actions{position:fixed;right:10px;bottom:30px;display:flex;flex-direction:column;gap:1px;z-index:22;box-shadow:0 5px 24px #0005}.quick-actions button{display:flex;flex-direction:column;align-items:center;gap:3px;border:1px solid #4d709158;background:#10273beb;color:#b5d3e9;padding:10px 8px;cursor:pointer;font-size:10px}.quick-actions button>span{font-size:21px;line-height:1}.quick-actions button:hover{background:#285271}.rules-copy p{line-height:1.9;margin:0 0 18px}.rules-copy b{display:block;color:var(--el-text-color-primary)}.share-content{display:flex;flex-direction:column;align-items:center;gap:12px}.share-content img{width:220px;height:220px}.share-content p{margin:0 0 8px;font-size:13px}button:focus-visible,a:focus-visible{outline:2px solid #b2e1ff;outline-offset:4px}
 @media(max-width:1000px){.main-nav{gap:16px}.event-brand>span{display:none}.header-share{padding:8px 12px}.event-content{padding:20px 12px}.view-switch button{padding:9px 12px}.match-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.public-event{padding:0 12px 28px}.public-header{margin:0 -12px;padding:10px 12px;gap:10px;flex-wrap:wrap;min-height:64px}.event-brand strong{font-size:20px}.header-share{font-size:11px}.main-nav{order:3;width:100%;gap:0;justify-content:space-between;height:36px}.main-nav button{font-size:12px;padding:0 8px}.public-event::before,.public-event::after{inset:98px 0 0}.event-hero{min-height:300px;padding:125px 16px 25px;align-items:flex-end;justify-content:flex-end}.hero-copy{max-width:250px}.hero-kicker{display:none}.hero-copy h1{font-size:30px;margin:0 0 14px;letter-spacing:2px}.hero-copy p{font-size:11px;margin:0}.hero-actions{gap:8px;margin-top:18px}.primary-action{font-size:12px;padding:10px 14px;gap:18px}.secondary-action{font-size:12px;padding:10px 14px}.section-heading{align-items:flex-start;flex-direction:column;gap:18px}.section-heading h2{font-size:20px}.view-switch{width:100%}.view-switch button{flex:1}.event-content{scroll-margin-top:115px}.match-list{grid-template-columns:1fr}.public-event :deep(.team-directory){grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.quick-actions{right:4px;bottom:18px}.quick-actions button{padding:8px 6px}.stage-filter{gap:6px}.stage-filter button{padding:8px 10px;font-size:11px}.public-event::after{opacity:.4}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
@@ -380,8 +443,24 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
 
 <style scoped>
 /* Keep the illustration visible; use contrast on the cards rather than a page-sized veil. */
-.public-event::before{opacity:.1}.public-event::after{opacity:.62}.event-content{background:linear-gradient(180deg,#091a2b38,#091a2b18);backdrop-filter:none;border-color:#91b9db25;min-height:calc(100dvh - 100px)}.section-heading{padding:10px 12px;background:linear-gradient(90deg,#081a2bdd,#081a2b00);border-radius:3px}.public-event :deep(.tournament-toolbar),.public-event :deep(.bracket-intro){text-shadow:0 1px 4px #000,0 0 14px #031425}.public-event :deep(.stage-labels>div){text-shadow:0 1px 4px #000,0 0 10px #031425}.public-event :deep(.match-card){background:#0c2237ed;box-shadow:0 3px 16px #0003}.hero-copy{text-shadow:0 2px 9px #031425,0 0 28px #031425}.main-nav button,.view-switch button,.stage-filter button,.primary-action,.secondary-action,.header-share,.quick-actions button{transition:color .2s ease,background-color .2s ease,border-color .2s ease,box-shadow .2s ease}.main-nav button::after{transition:opacity .2s ease}.primary-action:active,.secondary-action:active{transform:translateY(1px)}.spectator-view-enter-active{transition:opacity .24s ease,transform .24s cubic-bezier(.22,1,.36,1)}.spectator-view-leave-active{transition:opacity .12s ease,transform .12s ease}.spectator-view-enter-from{opacity:0;transform:translateY(10px)}.spectator-view-leave-to{opacity:0;transform:translateY(-4px)}.view-content{min-height:180px}.hero-copy h1{font-size:clamp(32px,3.5vw,64px)}
-@media(max-width:650px){.public-event::after{opacity:.58}.event-content{background:#071b2c20;min-height:calc(100dvh - 125px)}.section-heading{background:linear-gradient(90deg,#081a2ba8,transparent);padding:8px}.hero-copy h1{font-size:30px}}
+.public-event::before{opacity:.1}.public-event::after{opacity:.81}.event-content{background:linear-gradient(180deg,#091a2b38,#091a2b18);backdrop-filter:none;border-color:#91b9db25;min-height:calc(100dvh - 100px)}.section-heading{padding:10px 12px;background:linear-gradient(90deg,#081a2bdd,#081a2b00);border-radius:3px}.public-event :deep(.tournament-toolbar),.public-event :deep(.bracket-intro){text-shadow:0 1px 4px #000,0 0 14px #031425}.public-event :deep(.stage-labels>div){text-shadow:0 1px 4px #000,0 0 10px #031425}.public-event :deep(.match-card){background:#0c2237ed;box-shadow:0 3px 16px #0003}.hero-copy {
+  position:relative;
+  isolation:isolate;
+  color:#fffaf4;
+  text-shadow:0 2px 6px #48273f88;
+}
+.hero-copy::before {
+  content:"";
+  position:absolute;
+  z-index:-1;
+  inset:-18% -22%;
+  background:radial-gradient(ellipse at center,#49233e88 0%,#52294259 45%,transparent 72%);
+  pointer-events:none;
+}
+.hero-copy h1 em { color:#ffe3dd }
+.hero-copy .hero-kicker,.hero-copy p { color:#fff6ef; font-weight:550 }
+.hero-copy .hero-actions { text-shadow:none }.main-nav button,.view-switch button,.stage-filter button,.primary-action,.secondary-action,.header-share,.quick-actions button{transition:color .2s ease,background-color .2s ease,border-color .2s ease,box-shadow .2s ease}.main-nav button::after{transition:opacity .2s ease}.primary-action:active,.secondary-action:active{transform:translateY(1px)}.spectator-view-enter-active{transition:opacity .24s ease,transform .24s cubic-bezier(.22,1,.36,1)}.spectator-view-leave-active{transition:opacity .12s ease,transform .12s ease}.spectator-view-enter-from{opacity:0;transform:translateY(10px)}.spectator-view-leave-to{opacity:0;transform:translateY(-4px)}.view-content{min-height:180px}.hero-copy h1{font-size:clamp(32px,3.5vw,64px)}
+@media(max-width:650px){.public-event::after{opacity:.81}.event-content{background:#071b2c20;min-height:calc(100dvh - 125px)}.section-heading{background:linear-gradient(90deg,#081a2ba8,transparent);padding:8px}.hero-copy h1{font-size:30px}}
 @media(prefers-reduced-motion:reduce){.spectator-view-enter-active,.spectator-view-leave-active,.main-nav button,.view-switch button,.stage-filter button{transition:none}.spectator-view-enter-from,.spectator-view-leave-to{transform:none}}
 </style>
 
@@ -438,15 +517,15 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
 .rules-copy h3{margin:0 0 10px;color:var(--el-text-color-primary);font-size:16px;line-height:1.6}
 .rules-copy section p{margin:0 0 10px}.rules-copy section p:last-child{margin-bottom:0}
 .rules-copy ul{padding-left:22px;margin:10px 0;line-height:1.9}.rules-copy li+li{margin-top:7px}
-.rules-flow,.rules-example{border:1px solid #628baa40;background:#628baa10;border-radius:8px;padding:12px 14px;line-height:1.9;font-size:13px}
+.rules-flow,.rules-example{border:1px solid var(--event-control-border);background:var(--event-board);border-radius:8px;padding:12px 14px;line-height:1.9;font-size:13px}
 .rules-copy .rules-ownership{margin:18px 0 0;font-size:12px;text-align:center;color:var(--el-text-color-secondary)}
 </style>
 
 <style scoped>
 .rules-copy::-webkit-scrollbar{width:6px;height:6px}
 .rules-copy::-webkit-scrollbar-track{background:transparent}
-.rules-copy::-webkit-scrollbar-thumb{background:#496981;border-radius:8px}
-.rules-copy::-webkit-scrollbar-thumb:hover{background:#7194af}
+.rules-copy::-webkit-scrollbar-thumb{background:#c891a9;border-radius:8px}
+.rules-copy::-webkit-scrollbar-thumb:hover{background:#ac708c}
 .rules-copy::-webkit-scrollbar-button{display:none;width:0;height:0}
 .rules-copy::-webkit-scrollbar-corner{background:transparent}
 </style>
@@ -458,9 +537,13 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
 <style scoped>
 .host-lottery{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 0 20px;color:#8eacc3;font-size:12px}.host-lottery .el-button{margin:0}
 @media(max-width:650px){
-.public-event::after{background-size:auto 100%;background-position:62% top;opacity:.72}
-.event-hero{min-height:calc(100svh - 100px);padding:200px 20px 40px;align-items:flex-end}
-.hero-copy{max-width:280px;padding:18px;border-radius:8px;background:linear-gradient(120deg,#071524b0,#07152430)}
+.public-event::after{background-size:auto 100%;background-position:58% center;opacity:.84}
+.event-hero{min-height:calc(100svh - 100px);padding:200px 52px 40px 0;align-items:flex-end}
+.hero-copy{max-width:280px;padding:18px;border-radius:18px;background:linear-gradient(120deg,#54304b91,#67415b55);backdrop-filter:blur(6px)}
+.hero-copy::before{display:none}
+.hero-copy{min-width:0}
+.hero-actions{flex-wrap:wrap}
+@media(max-width:365px){.hero-copy{padding:12px}.hero-actions .primary-action{gap:10px}}
 .event-content{background:#091a2be8;margin-top:0}.host-lottery{display:grid;grid-template-columns:1fr 1fr}.host-lottery>span{grid-column:1/-1}.host-lottery .el-button{font-size:11px;padding:9px 8px;white-space:normal;height:auto;min-height:34px}
 }
 </style>
@@ -472,3 +555,336 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
 </style>
 
 <style scoped>.opening-match-time{margin:10px 0 0;text-align:center;color:#8ba6bf;font-size:12px}.opening-match-time time{color:#fff;font-size:15px;font-weight:650}.match-list article:has(.opening-match-time)>div{color:#a8bfd2}.match-list article:has(.opening-match-time).scored>div,.match-list article:has(.opening-match-time).scored>div>b{color:#f0f7ff}</style>
+
+<style scoped>.match-rooms{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;margin:8px 0 0;color:#a8bfd2;font-size:12px}</style>
+
+<style scoped>
+@media (max-width: 650px) {
+  .public-event::before,
+  .public-event::after {
+    background-image: url('../../assets/annual-event-bg-mobile.jpg');
+  }
+}
+</style>
+<style scoped>
+.public-event {
+  --event-loser: #909399;
+  --event-panel:
+    radial-gradient(ellipse 62% 40% at 9% 0%, #c9c5ed, transparent),
+    radial-gradient(ellipse 45% 45% at 90% 6%, #fad2df, transparent),
+    radial-gradient(ellipse 27% 23% at 98% 100%, #cadbef, transparent),
+    radial-gradient(ellipse 48% 43% at 28% 93%, #facbdc, transparent),
+    linear-gradient(145deg, #e8e1f3, #f6e6ed 48%, #e6dcf1);
+  --event-board: #e8e5f4;
+  --event-highlight: linear-gradient(112deg, #ffffff70, #f9e9f585 43%, #e5eff982);
+  --event-control-bg: #faf8ffdc;
+  --event-control-border: #ffffffbc;
+  --event-card-bg: linear-gradient(125deg, #ffffffb5, #fff8fc80);
+  --event-control-text: #2e293e;
+  --event-control-hover: #f5effb;
+  --event-control-accent: #59517f;
+}
+
+.public-event :is(.header-share, .secondary-action, .stage-filter button, .el-button),
+.public-event .quick-actions :deep(button),
+.public-event .quick-actions :deep(.music-volume) {
+  border-radius: 12px;
+}
+.public-event .quick-actions {
+  gap: 5px;
+  box-shadow: none;
+}
+.public-event .quick-actions :deep(button) {
+  box-shadow: 0 3px 12px #57324920;
+}
+.public-event .event-content,
+.public-event .event-content :deep(:is(.nineteen-board,.bracket-board,.public-draw-bar,.opening-draw)) {
+  border-radius: 18px;
+}
+.public-event .event-content :deep(:is(.nineteen-match,.extra-match,.match-card,.directory-card,.nineteen-bye)),
+.public-event .event-content .match-list article,
+.public-event .event-content .section-heading {
+  border-radius: 12px;
+}
+
+.public-event .public-header {
+  background: linear-gradient(110deg,#e0dcf6f5,#f8e6eff5 66%,#e0edf7f5);
+  border-bottom-color: var(--event-control-border);
+}
+
+.public-header .event-brand,
+.public-header .main-nav button {
+  color: var(--event-control-text);
+}
+
+.public-header .event-brand > span {
+  color: #655875;
+  border-left-color: var(--event-control-border);
+}
+
+.public-header .main-nav button:is(.active, :hover) {
+  color: var(--event-control-accent);
+}
+
+.public-header .main-nav button.active::after {
+  background: var(--event-control-accent);
+  box-shadow: none;
+}
+
+.public-event :is(.header-share, .primary-action, .secondary-action),
+.public-event .quick-actions button,
+.public-event .quick-actions :deep(.music-toggle),
+.public-event .quick-actions :deep(.music-volume) {
+  background: var(--event-control-bg);
+  border-color: var(--event-control-border);
+  color: var(--event-control-text);
+}
+
+.public-event .primary-action,
+.public-event .quick-actions :deep(.music-toggle.playing) {
+  background: #eee9ffeb;
+  border-color: var(--event-control-border);
+}
+
+.public-event :is(.header-share, .primary-action, .secondary-action):hover,
+.public-event .quick-actions button:hover,
+.public-event .quick-actions :deep(.music-toggle:hover) {
+  background: var(--event-control-hover);
+  color: var(--event-control-accent);
+}
+
+.public-event .quick-actions :deep(.music-icon),
+.public-event .quick-actions :deep(.music-copy small),
+.public-event .quick-actions :deep(.music-volume span) {
+  color: inherit;
+}
+
+.public-event .quick-actions :deep(.music-volume input) {
+  accent-color: var(--event-control-accent);
+}
+
+.public-header :is(button, a):focus-visible,
+.hero-actions button:focus-visible,
+.quick-actions button:focus-visible,
+.quick-actions :deep(.music-toggle:focus-visible) {
+  outline: 2px solid var(--event-control-accent);
+  outline-offset: 2px;
+}
+</style>
+
+<style scoped>
+.public-event .event-content {
+  background: var(--event-panel);
+  border-color: var(--event-control-border);
+  color: var(--event-control-text);
+  --el-color-primary: var(--event-control-accent);
+}
+
+.event-content .section-heading {
+  background: transparent;
+}
+.section-heading .view-switch {
+  padding: 4px;
+  gap: 2px;
+  background: #ffffff38;
+  box-shadow:inset 0 0 0 1px #ffffff85;
+  border-radius: 24px;
+}
+.event-content .section-heading .view-switch button {
+  border-radius: 20px;
+  padding: 9px clamp(10px, 1.5vw, 22px);
+  white-space: nowrap;
+}
+.event-content .section-heading .view-switch button.active {
+  color: #40386c;
+  background: #ffffffaa;
+  box-shadow:0 2px 8px #53496812;
+  font-weight: 600;
+}
+.section-heading .view-switch button.active::after { display:none }
+.event-content .public-draw-bar {
+  background: var(--event-highlight);
+  border-color: var(--event-control-border);
+}
+.public-event .event-content :deep(.directory-player > span),
+.public-event .event-content :deep(.nineteen-labels > div:not(:last-child)::after) {
+  color: #837199;
+}
+
+.event-content .view-switch button.active::after {
+  background: var(--event-control-accent);
+}
+
+.event-content :is(.view-switch button, .stage-filter button, .host-lottery, .empty) {
+  color: #655875;
+}
+
+.event-content .host-lottery :deep(.el-button),
+.event-content .public-draw-bar :deep(.el-button),
+.event-content .stage-filter button {
+  background: var(--event-control-bg);
+  border-color: var(--event-control-border);
+}
+
+.event-content :is(.view-switch button.active, .stage-filter button.active) {
+  color: var(--event-control-accent);
+}
+
+.event-content .stage-filter button.active {
+  background: var(--event-control-hover);
+}
+
+.public-event .event-content :deep(:is(.nineteen-board, .bracket-board)) {
+  background:
+    radial-gradient(ellipse 45% 34% at 10% 40%, #ffd3dfb8, transparent),
+    radial-gradient(ellipse 29% 26% at 36% 24%, #cbe6f4ce, transparent),
+    radial-gradient(ellipse 36% 27% at 85% 32%, #c1bde7d1, transparent),
+    linear-gradient(148deg, transparent 24%, #fff6ee77 32%, #ffbcd863 39%, transparent 48%),
+    linear-gradient(145deg, transparent 48%, #e6d2f484 59%, #edd9ed5c 74%, transparent 90%);
+  border-color: var(--event-control-border);
+  color: var(--event-control-text);
+}
+
+.public-event .event-content :deep(:is(.nineteen-match, .extra-match, .match-card, .directory-card)),
+.public-event .event-content .match-list article {
+  background: var(--event-card-bg);
+  border-color: var(--event-control-border);
+  color: var(--event-control-text);
+  box-shadow: 0 5px 16px #60517b0c, inset 0 1px #ffffff55;
+}
+
+.public-event .event-content .match-list article.current-match {
+  border-color: #a08bbd;
+  box-shadow: inset 3px 0 #a08bbd;
+}
+
+.public-event .event-content :deep(:is(.flow, .nineteen-labels small, .nineteen-labels > div::after, .nineteen-match header, .extra-match header, .match-meta, .directory-player, .tournament-summary b, .bracket-intro > span:first-child, .qualify-action, .final-seat-pending)),
+.event-content .match-list :is(header, details),
+.event-content :is(.opening-match-time, .match-rooms) {
+  color: #655875;
+}
+
+.public-event .event-content :deep(:is(.nineteen-match > div, .directory-title, .directory-player strong)),
+.public-event .event-content .match-list article > div {
+  color: var(--event-control-text);
+}
+
+.public-event .event-content :deep(:is(.nineteen-match time, .extra-scoreline b)),
+.public-event .event-content .match-list :is(.opening-match-time time, article > div > b) {
+  color: #4d405f;
+}
+
+.public-event .event-content :deep(:is(.nineteen-match.scored .winner, .extra-side.winner, .match-card .winner)) {
+  color: #32613f;
+  font-weight: 700;
+}
+
+.public-event .event-content :deep(:is(.nineteen-match .loser > span, .nineteen-match .loser > b, .extra-side.loser)) {
+  color: var(--event-loser);
+}
+
+.public-event :deep(.lost-side),
+.public-event :deep(.lost-side .member),
+.public-event :deep(.lost-side .captain-tag) {
+  color: var(--event-loser);
+}
+.public-event :deep(.lost-side .captain-tag) {
+  background: #e6e5e5;
+}
+
+.public-event .event-content :deep(:is(.nineteen-tree > svg, .bracket-lines) path) {
+  stroke: #a49abc;
+}
+
+.public-event .event-content :deep(:is(.tournament-toolbar, .bracket-intro, .stage-labels > div)) {
+  text-shadow: none;
+}
+
+.public-event .event-content :deep(.nineteen-champion) {
+  color: #8a5b22;
+  gap: 6px;
+}
+.public-event .event-content :deep(.nineteen-champion svg) {
+  width: min(100%, 112px);
+  height: auto;
+  color: #af7329;
+  fill: #f8cd7740;
+  stroke-width: 1.25;
+  filter: drop-shadow(0 3px 5px #b8772826);
+}
+.public-event .event-content :deep(.nineteen-champion small) {
+  font-size: 14px;
+  letter-spacing: .14em;
+}
+.public-event .event-content :deep(.nineteen-champion strong) {
+  font-size: 20px;
+  max-width: 100%;
+}
+</style>
+
+<style scoped>
+.public-event :deep(.el-dialog) {
+  --el-dialog-bg-color: var(--event-control-bg);
+  --el-color-primary: var(--event-control-accent);
+  --el-text-color-primary: var(--event-control-text);
+  --el-text-color-regular: #645963;
+  background:linear-gradient(145deg,#e8e5f8,#faedf3 48%,#dcecf6);
+  border:1px solid var(--event-control-border);
+  border-radius:16px;
+  padding:22px;
+  box-shadow:0 20px 70px #34233033;
+}
+.public-event :deep(.el-dialog__title) { font-weight:650; color:var(--event-control-text) }
+.public-event :deep(.el-dialog__headerbtn) { top:10px; right:10px }
+.share-content img { border-radius:10px; border:6px solid #fff }
+.share-content .el-button {
+  --el-button-bg-color:var(--event-control-accent);
+  --el-button-border-color:var(--event-control-accent);
+  --el-button-hover-bg-color:#544585;
+  --el-button-hover-border-color:#544585;
+  width:220px; height:38px;
+}
+.spotlight {
+  width:100%; display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:24px;
+  background:var(--event-highlight);
+  box-shadow:0 5px 18px #54406d0a;
+  color:var(--event-control-text); border:1px solid var(--event-control-border); border-radius:12px;
+  padding:20px 24px; margin:0 0 20px; cursor:pointer; font:inherit;
+}
+.spot-meta { display:grid; gap:6px; text-align:left; font-size:13px }
+.spot-meta time { font-size:18px; font-weight:650; font-variant-numeric:tabular-nums }
+.spot-duel { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:18px; min-width:0 }
+.spot-duel strong { font-size:22px }
+.spot-duel>b { font-size:19px; color:#795990; font-style:italic }
+.spot-names { display:flex; justify-content:center; flex-wrap:wrap; gap:5px 12px; margin-top:8px; font-size:13px }
+.spot-names small { margin-left:4px }
+.spot-names { font-weight:500; letter-spacing:.3px; margin-top:12px }
+.public-event :deep(.captain-tag) {
+  display:inline-block;
+  color:#923f61;
+  background:#f3dbe3;
+  border-radius:6px;
+  padding:0 4px;
+  font-size:10px;
+  line-height:16px;
+  font-weight:600;
+  white-space:nowrap;
+}
+.spot-link,.detail-link { color:var(--event-control-accent); font-size:13px; font-weight:600 }
+.spotlight:hover,.public-event .event-content :deep(:is(.nineteen-match,.extra-match):hover) {
+  border-color:#ac97c8; box-shadow:0 3px 14px #573d5014;
+}
+.match-players { font-size:13px; line-height:1.8; color:#585059; border-top:1px solid var(--event-control-border) }
+.match-players b { display:inline-block; min-width:24px }
+.match-players p { margin:7px 0 }
+.detail-link { background:transparent; border:0; padding:10px 0 0; cursor:pointer }
+.detail-link:hover { text-decoration:underline }
+@media(max-width:1000px){
+  .spotlight { grid-template-columns:1fr auto; gap:14px; padding:14px }
+  .spot-meta { display:flex; align-items:center; flex-wrap:wrap }
+  .spot-meta time { font-size:14px }
+  .spot-duel { grid-column:1/-1; grid-row:2; gap:8px }
+  .spot-names { font-size:12px; gap:5px 8px }
+  .public-event :deep(.el-dialog) { padding:15px }
+}
+</style>

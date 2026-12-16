@@ -17,7 +17,7 @@ const players = ref([])
 const busy = ref(false)
 const dirty = ref(false)
 const search = ref(String(route.query.q || ''))
-const tab = ref(['schedule', 'teams', 'players', 'history'].includes(route.query.tab) ? route.query.tab : 'schedule')
+const tab = ref(['schedule', 'reports', 'teams', 'players', 'history'].includes(route.query.tab) ? route.query.tab : 'schedule')
 const error = ref('')
 const reveal = ref(10)
 const countdown = ref(0)
@@ -202,9 +202,9 @@ onUnmounted(() => { clearInterval(pollTimer); clearInterval(animationTimer); cle
     <el-alert v-if="error" class="event-alert" type="error" :closable="false" :title="error" show-icon><el-button size="small" @click="load()">重新加载</el-button></el-alert>
     <template v-if="state">
       <el-tabs v-if="!screen" v-model="tab">
-        <el-tab-pane label="全赛程" name="schedule" /><el-tab-pane :label="`${state.tournament.teams.length}支队伍`" name="teams" /><el-tab-pane label="人员与位置" name="players" /><el-tab-pane :label="`抽签记录（${(state.team_draw_history || []).length}）`" name="history" />
+        <el-tab-pane label="全赛程" name="schedule" /><el-tab-pane label="四强战报" name="reports" /><el-tab-pane :label="`${state.tournament.teams.length}支队伍`" name="teams" /><el-tab-pane label="人员与位置" name="players" /><el-tab-pane :label="`抽签记录（${(state.team_draw_history || []).length}）`" name="history" />
       </el-tabs>
-      <AnnualTournament v-if="screen || tab === 'schedule' || tab === 'teams'" :tournament="state.tournament" :revision="state.revision" :mode="mode" :screen="screen" :busy="busy || dirty" :view="screen ? 'schedule' : tab" :run-command="command" />
+      <AnnualTournament v-if="screen || ['schedule','teams','reports'].includes(tab)" :tournament="state.tournament" :revision="state.revision" :mode="mode" :screen="screen" :busy="busy || dirty" :view="screen ? 'schedule' : tab" :run-command="command" />
       <template v-if="!screen && tab === 'draw'">
         <section class="arena" :class="{ 'no-motion': reducedMotion }">
           <div class="arena-heading"><span>第 {{ state.round }} 轮{{ bulkMatches.length ? ` · ${bulkMatches.length} 场对阵` : '' }}</span><span>{{ current ? (pending ? '待确认' : '已锁定') : '等待抽选' }}</span></div>

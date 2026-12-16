@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 from datetime import datetime, timezone
-from app.services.annual_tournament import bracket, mutate_tournament, remember_draw
+from app.services.annual_tournament import bracket, mutate_tournament, remember_draw, public_reports
 
 ROLES = ['对抗路', '打野', '中路', '发育路', '游走']
 NAMES = '付梦瑶 王贺 邹芸 卢婷娟 邵曼宇 李存杰 万子漪 蔡玮琪 陈传英 王小伟 李小刚 吴肖肖 李子一 张露文 何瑞 吕二建 吕畅 陶开 肖红梅 马瑞华 李浩 朱云 殷琦 张婷婷 范雪 孔玲 张进 袁野 王昌顺 严伊民 蒋华锋 姚雨锋 赵岩 祁金晶 黄俊荣 谢煜婷 赵思琪 姜龙俊 章迪妮 魏雪磊 王超 方乐康 刘芳 苏钰靖 陈华恩 樊婧祎 刘确桂 许皓虹 努尔 洋洋 秦冉 李丹 袁清萍 陈慧玲 韩喆 王伟 蒋金玲 冯子轩 华子杭 刘茂源 许晓庆 许文豪 史晨 王舒娴 陈汪月 张怀宽 魏冉 李显 王亚伟 王亚恒 朱鹏举 陈金 王龙 李文琪 宋洁立 郑力玮 张志宏 李宝 张赫鑫 郭亚涛 唐军 黄向东 李佳阳 陈睛睛 刚闯 马兆刚 马一凡 黄郑 章林 毛茁臣 贾玉明'.split()
@@ -336,6 +336,10 @@ def public_state(token, path=None):
         teams.append(dict(id=team['id'], name=team['name'], players=players, drawn=bool(team['players'])))
     matches = [{key: copy.deepcopy(m[key]) for key in
                 ('id', 'stage', 'number', 'sources', 'best_of', 'score_a', 'score_b', 'winner', 'bans')} for m in tournament['matches']]
+    if settings.get('show_names'):
+        for public, match in zip(matches, tournament['matches']):
+            if match['stage'] in ('semi', 'final') and match.get('reports'):
+                public['reports'] = public_reports(match)
     updated = max([settings.get('updated_at', '')] + [m.get('updated_at', '') for m in tournament['matches']])
     from app.services.annual_nineteen import finalists
     return dict(updated_at=updated, show_names=bool(settings.get('show_names')), draw_enabled=bool(settings.get('draw_enabled')), revision=state['revision'], tournament=dict(

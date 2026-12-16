@@ -69,6 +69,48 @@ def draw_challenger(tournament, actor):
     tournament['challenge_drawn_at'] = datetime.now(timezone.utc).isoformat()
 
 
+def validate_results(reports, sides, scores):
+    games = {r['game'] for r in reports}
+    if len(games) != len(reports) or any(n < 1 or n > sum(scores) for n in games):
+        raise ValueError('战报局号与已录入比分不符，请先核对战报')
+    for side, score in zip(sides, scores):
+        wins = [r['game'] for r in reports if r['winner'] == side]
+        if len(wins) > score or (score == 3 and (
+                (sum(scores) in games and sum(scores) not in wins) or
+                (len(wins) == 3 and max(wins) != sum(scores)))):
+            raise ValueError('逐局胜方与比分不符，请先核对战报')
+
+
+def save_reports(tournament, payload, actor):
+    match = next((m for m in tournament['matches'] if m['id'] == payload.get('id')), None)
+    reports = payload.get('reports')
+    if not match or match['stage'] not in ('semi', 'final') or reports is None:
+        raise ValueError('请选择半决赛或决赛并提交战报')
+    sides = participants(tournament, match)
+    teams = {t['id']: t for t in tournament['teams']}
+    if not all(sides) or len(set(sides)) != 2:
+        raise ValueError('双方队伍尚未确定')
+    ids = [p['id'] for side in sides for p in teams[side]['players']]
+    validate_results(reports, sides, [match['score_a'], match['score_b']])
+    for report in reports:
+        rows = report['players']
+        if report['winner'] not in sides or len(ids) != 10 or [r['player_id'] for r in rows] != ids:
+            raise ValueError('战报与参赛阵容不符')
+        if any(not r['hero'].strip() for r in rows):
+            raise ValueError('请填完整英雄名称')
+        if any(sum(r['mvp'] for r in group) > 1 for group in (rows[:5], rows[5:])):
+            raise ValueError('每队每局最多一名 MVP')
+    match.update(reports=sorted(reports, key=lambda r: r['game']), updated_by=actor,
+                 updated_at=datetime.now(timezone.utc).isoformat())
+
+
+def public_reports(match):
+    fields = ('hero', 'kills', 'deaths', 'assists', 'gold', 'rating', 'damage', 'taken', 'participation', 'mvp')
+    return [dict(game=r['game'], winner=r['winner'], duration=r['duration'],
+                 players=[{k: row[k] for k in fields} for row in r['players']])
+            for r in match.get('reports', [])]
+
+
 def update_score(tournament, key, score_a, score_b, actor, bans=None):
     match = next((m for m in tournament['matches'] if m['id'] == key), None)
     if match is None:
@@ -105,6 +147,8 @@ def update_score(tournament, key, score_a, score_b, actor, bans=None):
                 affected.add(child['id'])
                 if child['score_a'] or child['score_b']:
                     raise ValueError('后续比赛已有比分，不能改变本场晋级队伍，请先清除下游比分')
+    if match.get('reports'):
+        validate_results(match['reports'], sides, [score_a, score_b])
     if bans is not None:
         seen_games = set()
         bans = copy.deepcopy(bans)
@@ -382,6 +426,8 @@ def mutate_tournament(state, action, payload, actor, mode, matcher):
         existing.update(challenge_slot=opponent['id'], challenge_team_id=opponent['winner'],
                         challenge_selection='manual', challenge_drawn_by=actor,
                         challenge_drawn_at=datetime.now(timezone.utc).isoformat())
+    elif action == 'tournament-reports':
+        save_reports(existing, payload, actor)
     elif action == 'tournament-score':
         if existing.get('draw_plan'):
             raise ValueError('请先抽齐全部队伍')
