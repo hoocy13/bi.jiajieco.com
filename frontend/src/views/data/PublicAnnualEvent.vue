@@ -1,4 +1,5 @@
 <script setup>
+import './annualEventTheme.css'
 import { finalistTeamIds, semifinalTeamId } from '../../utils/annualFinalists'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -346,7 +347,7 @@ onMounted(() => { checkHost(); load(); timer = setInterval(load, 5000); window.a
 onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEventListener('wheel', wheelSnap); window.removeEventListener('touchstart', touchBegin); window.removeEventListener('touchend', touchFinish); clearInterval(timer); controller?.abort(); generation++ })
 </script>
 <template>
-  <main class="public-event" v-loading="loading">
+  <main class="public-event annual-theme" v-loading="loading">
     <header class="public-header"><a class="event-brand" href="#" @click.prevent="backToTop"><strong>王者荣耀</strong><span>5V5 年会赛事</span></a><nav class="main-nav" aria-label="赛事导航"><button v-for="item in menuItems" :key="item.id" :class="{ active: tab === item.id }" :aria-pressed="tab === item.id" @click="selectView(item.id)">{{ item.name }}</button><button @click="rulesVisible = true">赛事规则</button></nav><button class="header-share" @click="share">分享赛事 ↗</button></header>
     <section class="event-hero"><div class="hero-copy"><span class="hero-kicker">王者荣耀 · 年会挑战赛</span><h1>峡谷集结<br><em>向冠军进发</em></h1><p>{{ data?.tournament.team_count || 18 }}支队伍，同场竞逐。</p><div class="hero-actions"><button class="primary-action" @click="selectView('schedule')">查看全赛程 <span>→</span></button><button class="secondary-action" @click="selectView('teams')">参赛队伍</button></div></div></section>
     <el-alert v-if="error" :title="error" type="info" :closable="false"><el-button size="small" @click="load">重新加载</el-button></el-alert>
@@ -498,7 +499,7 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
 </style>
 
 <style scoped>
-.waiting-team-code{font-size:64px;color:#a8d7fa;font-weight:750;letter-spacing:5px}.classic-matchup.single{grid-template-columns:minmax(0,760px)}.classic-matchup.single .opening-team h3>span{display:flex;align-items:baseline;gap:20px}.classic-matchup.single .opening-team h3 small{margin:0;color:#93acc0;font-size:13px}.classic-matchup.single .opening-team.red{background:linear-gradient(135deg,#538fbf12,#ffffff03);border-color:#4a6880}.classic-matchup.single .opening-team.red h3{color:#9ed1f6}.classic-matchup.single .classic-intent{color:#92b8d5}@media(max-width:700px){.classic-matchup.single .opening-team h3>span{flex-wrap:wrap;gap:8px}}
+.waiting-team-code{font-size:64px;color:#a8d7fa;font-weight:750;letter-spacing:5px}.classic-matchup.single{grid-template-columns:minmax(0,760px)}.classic-matchup.single .opening-team h3>span{display:flex;align-items:baseline;gap:20px}.classic-matchup.single .opening-team h3 small{margin:0;color:#675b78;font-size:13px}@media(max-width:700px){.classic-matchup.single .opening-team h3>span{flex-wrap:wrap;gap:8px}}
 </style>
 
 <style scoped>
@@ -506,9 +507,9 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
 </style>
 
 <style>
-.el-message.annual-save-toast{min-width:0;padding:11px 18px;gap:9px;border:1px solid #456782;border-radius:24px;background:#122a3eee;color:#d2e6f5;box-shadow:0 8px 28px #020c1840;backdrop-filter:blur(12px)}
-.el-message.annual-save-toast .el-message__content{color:#d2e6f5;font-size:13px;line-height:20px;font-weight:500;letter-spacing:.5px}
-.el-message.annual-save-toast .el-message__icon{color:#8fc5e8;font-size:16px;margin-right:0}
+.el-message.annual-save-toast{min-width:0;padding:11px 18px;gap:9px;border:1px solid #fffaff;border-radius:24px;background:#faf5ffed;color:#443854;box-shadow:0 8px 28px #59496b24;backdrop-filter:blur(12px)}
+.el-message.annual-save-toast .el-message__content{color:#443854;font-size:13px;line-height:20px;font-weight:500;letter-spacing:.5px}
+.el-message.annual-save-toast .el-message__icon{color:#65538c;font-size:16px;margin-right:0}
 </style>
 
 <style scoped>
@@ -567,23 +568,7 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
 }
 </style>
 <style scoped>
-.public-event {
-  --event-loser: #909399;
-  --event-panel:
-    radial-gradient(ellipse 62% 40% at 9% 0%, #c9c5ed, transparent),
-    radial-gradient(ellipse 45% 45% at 90% 6%, #fad2df, transparent),
-    radial-gradient(ellipse 27% 23% at 98% 100%, #cadbef, transparent),
-    radial-gradient(ellipse 48% 43% at 28% 93%, #facbdc, transparent),
-    linear-gradient(145deg, #e8e1f3, #f6e6ed 48%, #e6dcf1);
-  --event-board: #e8e5f4;
-  --event-highlight: linear-gradient(112deg, #ffffff70, #f9e9f585 43%, #e5eff982);
-  --event-control-bg: #faf8ffdc;
-  --event-control-border: #ffffffbc;
-  --event-card-bg: linear-gradient(125deg, #ffffffb5, #fff8fc80);
-  --event-control-text: #2e293e;
-  --event-control-hover: #f5effb;
-  --event-control-accent: #59517f;
-}
+
 
 .public-event :is(.header-share, .secondary-action, .stage-filter button, .el-button),
 .public-event .quick-actions :deep(button),
@@ -734,18 +719,7 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
   background: var(--event-control-hover);
 }
 
-.public-event .event-content :deep(:is(.nineteen-board, .bracket-board)) {
-  background:
-    radial-gradient(ellipse 45% 34% at 10% 40%, #ffd3dfb8, transparent),
-    radial-gradient(ellipse 29% 26% at 36% 24%, #cbe6f4ce, transparent),
-    radial-gradient(ellipse 36% 27% at 85% 32%, #c1bde7d1, transparent),
-    linear-gradient(148deg, transparent 24%, #fff6ee77 32%, #ffbcd863 39%, transparent 48%),
-    linear-gradient(145deg, transparent 48%, #e6d2f484 59%, #edd9ed5c 74%, transparent 90%);
-  border-color: var(--event-control-border);
-  color: var(--event-control-text);
-}
 
-.public-event .event-content :deep(:is(.nineteen-match, .extra-match, .match-card, .directory-card)),
 .public-event .event-content .match-list article {
   background: var(--event-card-bg);
   border-color: var(--event-control-border);
@@ -758,29 +732,17 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
   box-shadow: inset 3px 0 #a08bbd;
 }
 
-.public-event .event-content :deep(:is(.flow, .nineteen-labels small, .nineteen-labels > div::after, .nineteen-match header, .extra-match header, .match-meta, .directory-player, .tournament-summary b, .bracket-intro > span:first-child, .qualify-action, .final-seat-pending)),
 .event-content .match-list :is(header, details),
 .event-content :is(.opening-match-time, .match-rooms) {
   color: #655875;
 }
 
-.public-event .event-content :deep(:is(.nineteen-match > div, .directory-title, .directory-player strong)),
 .public-event .event-content .match-list article > div {
   color: var(--event-control-text);
 }
 
-.public-event .event-content :deep(:is(.nineteen-match time, .extra-scoreline b)),
 .public-event .event-content .match-list :is(.opening-match-time time, article > div > b) {
   color: #4d405f;
-}
-
-.public-event .event-content :deep(:is(.nineteen-match.scored .winner, .extra-side.winner, .match-card .winner)) {
-  color: #32613f;
-  font-weight: 700;
-}
-
-.public-event .event-content :deep(:is(.nineteen-match .loser > span, .nineteen-match .loser > b, .extra-side.loser)) {
-  color: var(--event-loser);
 }
 
 .public-event :deep(.lost-side),
@@ -788,38 +750,11 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
 .public-event :deep(.lost-side .captain-tag) {
   color: var(--event-loser);
 }
+
 .public-event :deep(.lost-side .captain-tag) {
   background: #e6e5e5;
 }
 
-.public-event .event-content :deep(:is(.nineteen-tree > svg, .bracket-lines) path) {
-  stroke: #a49abc;
-}
-
-.public-event .event-content :deep(:is(.tournament-toolbar, .bracket-intro, .stage-labels > div)) {
-  text-shadow: none;
-}
-
-.public-event .event-content :deep(.nineteen-champion) {
-  color: #8a5b22;
-  gap: 6px;
-}
-.public-event .event-content :deep(.nineteen-champion svg) {
-  width: min(100%, 112px);
-  height: auto;
-  color: #af7329;
-  fill: #f8cd7740;
-  stroke-width: 1.25;
-  filter: drop-shadow(0 3px 5px #b8772826);
-}
-.public-event .event-content :deep(.nineteen-champion small) {
-  font-size: 14px;
-  letter-spacing: .14em;
-}
-.public-event .event-content :deep(.nineteen-champion strong) {
-  font-size: 20px;
-  max-width: 100%;
-}
 </style>
 
 <style scoped>

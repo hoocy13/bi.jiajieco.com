@@ -1,0 +1,199 @@
+.annual-theme,
+.el-drawer.tournament-drawer {
+  --event-loser: #909399;
+  --event-panel:
+    radial-gradient(ellipse 62% 40% at 9% 0%, #c9c5ed, transparent),
+    radial-gradient(ellipse 45% 45% at 90% 6%, #fad2df, transparent),
+    radial-gradient(ellipse 27% 23% at 98% 100%, #cadbef, transparent),
+    radial-gradient(ellipse 48% 43% at 28% 93%, #facbdc, transparent),
+    linear-gradient(145deg, #e8e1f3, #f6e6ed 48%, #e6dcf1);
+  --event-board: #e8e5f4;
+  --event-highlight: linear-gradient(112deg, #ffffff70, #f9e9f585 43%, #e5eff982);
+  --event-control-bg: #faf8ffdc;
+  --event-control-border: #ffffffbc;
+  --event-card-bg: linear-gradient(125deg, #ffffffb5, #fff8fc80);
+  --event-control-text: #2e293e;
+  --event-control-hover: #f5effb;
+  --event-control-accent: #59517f;
+}
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.nineteen-board, .bracket-board) {
+  background:
+    radial-gradient(ellipse 45% 34% at 10% 40%, #ffd3dfb8, transparent),
+    radial-gradient(ellipse 29% 26% at 36% 24%, #cbe6f4ce, transparent),
+    radial-gradient(ellipse 36% 27% at 85% 32%, #c1bde7d1, transparent),
+    linear-gradient(148deg, transparent 24%, #fff6ee77 32%, #ffbcd863 39%, transparent 48%),
+    linear-gradient(145deg, transparent 48%, #e6d2f484 59%, #edd9ed5c 74%, transparent 90%);
+  border-color: var(--event-control-border);
+  color: var(--event-control-text);
+}
+
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.nineteen-match, .extra-match, .match-card, .directory-card) {
+  background: var(--event-card-bg);
+  border-color: var(--event-control-border);
+  color: var(--event-control-text);
+  box-shadow: 0 5px 16px #60517b0c, inset 0 1px #ffffff55;
+}
+
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.flow, .nineteen-labels small, .nineteen-labels > div::after, .nineteen-match header, .extra-match header, .match-meta, .directory-player, .tournament-summary b, .bracket-intro > span:first-child, .qualify-action, .final-seat-pending) {
+  color: #655875;
+}
+
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.nineteen-match > div, .directory-title, .directory-player strong) {
+  color: var(--event-control-text);
+}
+
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.nineteen-match time, .extra-scoreline b) {
+  color: #4d405f;
+}
+
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.nineteen-match.scored .winner, .extra-side.winner, .match-card .winner) {
+  color: #32613f;
+  font-weight: 700;
+}
+
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.nineteen-match .loser > span, .nineteen-match .loser > b, .extra-side.loser) {
+  color: var(--event-loser);
+}
+
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.nineteen-tree > svg, .bracket-lines) path {
+  stroke: #a49abc;
+}
+
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.tournament-toolbar, .bracket-intro, .stage-labels > div) {
+  text-shadow: none;
+}
+
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) .nineteen-champion {
+  color: #8a5b22;
+  gap: 6px;
+}
+
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) .nineteen-champion svg {
+  width: min(100%, 112px);
+  height: auto;
+  color: #af7329;
+  fill: #f8cd7740;
+  stroke-width: 1.25;
+  filter: drop-shadow(0 3px 5px #b8772826);
+}
+
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) .nineteen-champion small {
+  font-size: 14px;
+  letter-spacing: .14em;
+}
+
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) .nineteen-champion strong {
+  font-size: 20px;
+  max-width: 100%;
+}
+
+/* BI 赛事工作区和挂载在 body 下的比分抽屉 */
+.annual-match.annual-theme,
+.el-drawer.tournament-drawer {
+  --el-color-primary: #65538c;
+  --el-color-primary-light-3: #806ea4;
+  --el-color-primary-light-5: #b7a6cf;
+  --el-color-primary-light-7: #d6cce6;
+  --el-color-primary-light-9: #f4eef9;
+  --el-text-color-primary: var(--event-control-text);
+  --el-text-color-regular: #51485f;
+  --el-text-color-secondary: #675d79;
+  --el-border-color: #d6cde3;
+  --el-border-color-light: #ded7ea;
+  --el-border-color-lighter: #e9e1ef;
+  --el-fill-color-light: #f4eff9;
+  --el-bg-color: #fffafd;
+  --el-fill-color-blank: #fffafd;
+  background: var(--event-panel);
+  color: var(--event-control-text);
+}
+.annual-match.annual-theme:not(.screen-mode) {
+  padding: clamp(12px, 1.4vw, 24px);
+  border: 1px solid var(--event-control-border);
+  border-radius: 20px;
+}
+.annual-match.annual-theme :is(.el-button,.el-input__wrapper,.el-select__wrapper) {
+  border-radius: 10px;
+}
+.annual-match.annual-theme :is(.el-tabs__item.is-active,.el-tabs__item:hover) { color: var(--event-control-accent); }
+.annual-match.annual-theme .el-tabs__active-bar { background: var(--event-control-accent); }
+.annual-match.annual-theme :is(.el-table,.el-dialog,.config-panel,.history-panel,.medal-matches article,.batch-card,.directory-card,.nineteen-board,.bracket-board,.arena) {
+  border-radius: 16px;
+  border-color: var(--event-control-border);
+}
+.annual-match.annual-theme .el-table {
+  --el-table-header-bg-color: #f3eef9;
+  --el-table-tr-bg-color: #fffafdd9;
+  --el-table-row-hover-bg-color: #f8edf6;
+  --el-table-header-text-color: #51485f;
+}
+.annual-match.annual-theme :is(.config-panel,.history-panel,.medal-matches article,.batch-card,.arena,.team,.nineteen-bye,.bye-choice,.qualify-action,.final-seat-pending),
+.tournament-drawer :is(.ban-game,.opponent-choice,.editor section) {
+  background: var(--event-card-bg);
+  color: var(--event-control-text);
+  border-color: var(--event-control-border);
+}
+.annual-match.annual-theme :is(h1 span,.muted,.flow,.arena-heading,.slot-role,.slot-note,.versus,.waiting,.batch-row > span,.event-summary,.directory-title span,.directory-player > span,.empty-team,.medal-matches header span,.medal-matches p,.nineteen-bye small,.nineteen-bye span,.tournament-hint,.stage-labels span),
+.tournament-drawer :is(.score-hint,.roster-line span,.ban-game label) { color: #675b78; }
+.annual-match.annual-theme :is(.directory-player,.flow,.extra-matches,.lineups,.team-heading,.arena-heading) { border-color: #8974a338; }
+.annual-match.annual-theme :is(.nineteen-match,.extra-match,.match-card) { border-radius: 12px; }
+.annual-match.annual-theme .nineteen-labels > div:not(:last-child)::after,
+.annual-match.annual-theme .medal-score b { color: var(--event-control-accent); }
+.annual-match.annual-theme :is(.nineteen-match,.extra-match,.match-card):hover {
+  background: #fff8fcdb;
+  border-color: #b6a2d1;
+}
+.annual-match.annual-theme .team.red { --team-color: #944264; }
+.annual-match.annual-theme .team.blue { --team-color: #50548a; }
+
+/* 主持人抽签、逐组揭晓和结果 */
+.public-event.annual-theme .event-content :is(.pairing-stage,.classic-arena,.host-lottery) {
+  background: var(--event-highlight);
+  border: 1px solid var(--event-control-border);
+  border-radius: 18px;
+  color: var(--event-control-text);
+  text-shadow: none;
+  box-shadow: 0 8px 28px #65538c0a;
+}
+.public-event.annual-theme .event-content :is(.pairing-results article,.classic-matchup .opening-team,.waiting-team-code) {
+  background: var(--event-card-bg);
+  border: 1px solid var(--event-control-border);
+  border-radius: 16px;
+  box-shadow: 0 5px 18px #60517b0d;
+  color: var(--event-control-text);
+}
+.public-event.annual-theme .event-content :is(.pairing-stage > header,.pairing-title small,.pairing-title p,.pairing-results article > small,.pairing-vs,.lineup-player span,.lineup-private,.classic-arena-meta,.classic-arena-title p,.classic-role,.classic-intent,.classic-vs,.draw-waiting p,.opening-team h3 small,.opening-team h3 em,.public-draw-bar > span,.public-draw-bar p) {
+  color: #675b78;
+  border-color: #8974a32b;
+}
+.public-event.annual-theme .event-content :is(.pairing-wait strong,.lineup-team h3,.classic-arena-title > span,.opening-team.blue h3,.rolling,.name-rolling) { color: var(--event-control-accent); }
+.public-event.annual-theme .event-content :is(.locked,.name-locked,.lineup-player strong,.opening-team p b span,.classic-arena-title h2) {
+  color: var(--event-control-text);
+  text-shadow: none;
+}
+.public-event.annual-theme .event-content :is(.pairing-lineups,.lineup-player,.opening-team p,.opening-team h3) { border-color: #8974a32b; }
+.public-event.annual-theme .event-content .opening-team.red h3 { color: #944264; }
+.public-event.annual-theme .event-content :is(.lineup-captain,.draw-captain),
+.annual-match.annual-theme .captain-badge {
+  color: #97385f;
+  background: #f9dfea;
+  border: none;
+  border-radius: 6px;
+}
+.public-event.annual-theme .event-content :is(.quiet-lottery,.start-lottery,.classic-arena .el-button,.public-draw-bar .el-button),
+.annual-match.annual-theme :is(.generate-button,.draw-button,.draw-next-button) {
+  border: 1px solid var(--event-control-border);
+  border-radius: 12px;
+  color: var(--event-control-text);
+  background: var(--event-control-bg);
+  box-shadow: 0 3px 10px #60517b0c;
+}
+.public-event.annual-theme .event-content :is(.start-lottery,.classic-arena .el-button--primary,.public-draw-bar .el-button--primary):enabled,
+.annual-match.annual-theme :is(.generate-button,.draw-button,.draw-next-button):enabled {
+  background: linear-gradient(112deg,#e0d7f7,#fad9e7);
+  color: #392d51;
+}
+.annual-theme .event-content :is(.start-lottery,.quiet-lottery,.classic-arena .el-button,.public-draw-bar .el-button):enabled:hover {
+  border-color: #a996c6;
+  box-shadow: 0 4px 14px #66548b22;
+}

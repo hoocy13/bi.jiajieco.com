@@ -1,4 +1,5 @@
 <script setup>
+import './annualEventTheme.css'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -189,7 +190,7 @@ onUnmounted(() => { clearInterval(pollTimer); clearInterval(animationTimer); cle
 </script>
 
 <template>
-  <main class="annual-match" :class="{ 'screen-mode': screen }" v-loading="busy">
+  <main class="annual-match annual-theme" :class="{ 'screen-mode': screen }" v-loading="busy">
     <AnnualPublicSettings v-if="state && mode === 'real'" v-model="publicDialog" :settings="state.public_view" :busy="busy" :run-command="command" />
     <header class="event-toolbar">
       <div class="event-heading"><h1>王者荣耀 <span>5V5 年会赛事</span></h1><span v-if="state && !screen && tab === 'draw'" class="event-summary">第 {{ state.round }} 轮 · 待分配 {{ waitingPlayers.length }} 人 · 已上场 {{ played.size }} 人</span></div>

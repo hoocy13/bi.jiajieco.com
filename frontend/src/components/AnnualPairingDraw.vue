@@ -105,6 +105,10 @@ defineExpose({reveal})
   max-width: none;
   width: 100%;
 }
+.pairing-results.round-summary:not(:has(article:nth-child(3))) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 440px));
+  justify-content: center;
+}
 .round-summary article { padding: 20px 14px; }
 .round-summary article > div { gap: 16px; }
 .round-summary .pairing-lineups { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
