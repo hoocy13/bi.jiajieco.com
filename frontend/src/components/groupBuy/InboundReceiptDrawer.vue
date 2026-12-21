@@ -10,6 +10,7 @@ const emit=defineEmits(['update:modelValue','changed'])
 const receipt=ref(null),loading=ref(false),busy=ref(false),failure=ref(''),selection=ref([]),table=ref(null)
 const drafts=reactive({}),orders=reactive({}),defaultBatch=ref(null),defaultSource=ref(''),search=ref('')
 const editing=ref(null),edit=reactive({batch_id:null,source_id:'',mode:'normal',product_id:'',credit_quantity:1,note:''}),editLoading=ref(false)
+const substitutionReasons = ['规格替换', '柜台换色', '柜台换款', '新旧包装更换', '原商品缺货']
 const history=ref(null),historyRows=ref([])
 const draftChanged=ref(false),lineType=ref('all'),workState=ref('all')
 let sequence=0,editSequence=0
@@ -123,7 +124,24 @@ async function adoptSuggestion(){
 async function openEdit(row){editing.value=row;Object.assign(edit,drafts[row.id]);await loadEditOrders()}
 async function loadEditOrders(){const token=++editSequence;editLoading.value=true;try{await fetchOrders(editing.value.id,{...edit})}catch{}finally{if(token===editSequence)editLoading.value=false}}
 async function editBatchChanged(){edit.source_id='';edit.product_id='';if(!edit.batch_id)return;const token=++editSequence;editLoading.value=true;try{const r=await getInboundComparison(editing.value.id,{batch_id:edit.batch_id});if(token!==editSequence)return;edit.source_id=r.data.source_id||'';if(edit.source_id)orders[key(edit)]=r.data.orders}catch{}finally{if(token===editSequence)editLoading.value=false}}
-function saveEdit(){if(!edit.batch_id||!edit.source_id)return ElMessage.warning('待选归属');if(edit.mode==='substitute'&&(!edit.product_id||!edit.credit_quantity||!edit.note.trim()))return ElMessage.warning('请填写替代商品、抵扣数量和原因');drafts[editing.value.id]={...edit,manual:true,automatic:false,suggestionIssue:''};draftChanged.value=true;editing.value=null}
+async function saveEdit(){
+  const row=editing.value
+  if(!row||editLoading.value)return
+  if(!edit.batch_id||!edit.source_id)return ElMessage.warning('待选归属')
+  const note=edit.note.trim()
+  if(edit.mode==='substitute'&&(!edit.product_id||!edit.credit_quantity||!note)){
+    return ElMessage.warning('请填写替代商品、抵扣数量和原因')
+  }
+  if(edit.mode==='substitute'&&note.length>500)return ElMessage.warning('替代原因不能超过500字')
+  drafts[row.id]={...edit,note,manual:true,automatic:false,suggestionIssue:''}
+  draftChanged.value=true
+  editing.value=null
+  if(!receipt.value?.hold?.waiting&&ready(row)){
+    if(!visibleRows.value.includes(row))workState.value='all'
+    await nextTick()
+    table.value?.toggleRowSelection(row,true)
+  }
+}
 async function confirm(){
   if(!canConfirm.value)return
   const rows=[...selectedActions.value.confirm]
@@ -184,7 +202,7 @@ async function close(done){if(busy.value)return;if(draftChanged.value){try{await
       <el-form-item label="月份 / 批次"><el-select v-model="edit.batch_id" filterable aria-label="单项归属批次" @change="editBatchChanged"><el-option v-for="b in batches" :key="b.id" :value="b.id" :label="`${b.month} · ${b.name}`"/></el-select></el-form-item>
       <el-form-item label="柜台"><el-select v-model="edit.source_id" filterable aria-label="单项归属柜台" @change="edit.product_id='';loadEditOrders()"><el-option v-for="s in sources(edit.batch_id)" :key="s.id" :value="s.id" :label="s.name"/></el-select></el-form-item>
       <el-form-item label="处理方式"><el-radio-group v-model="edit.mode"><el-radio-button value="normal">正常到货</el-radio-button><el-radio-button value="substitute">替代到货</el-radio-button></el-radio-group></el-form-item>
-      <template v-if="edit.mode==='substitute'"><el-form-item label="抵扣哪个下单商品"><el-select v-model="edit.product_id" filterable aria-label="被替代下单商品"><el-option v-for="p in rowOrders(edit)" :key="p.id" :value="p.id" :label="`${p.code} · ${p.name}（尚欠 ${n(p.waiting)}）`"/></el-select></el-form-item><el-form-item label="抵扣原订单数量"><el-input-number v-model="edit.credit_quantity" :min="1" :max="100000000" :precision="0"/></el-form-item><el-form-item label="替代原因"><el-input v-model="edit.note" maxlength="500" aria-label="替代原因"/></el-form-item></template>
+      <template v-if="edit.mode==='substitute'"><el-form-item label="抵扣哪个下单商品"><el-select v-model="edit.product_id" filterable aria-label="被替代下单商品"><el-option v-for="p in rowOrders(edit)" :key="p.id" :value="p.id" :label="`${p.code} · ${p.name}（尚欠 ${n(p.waiting)}）`"/></el-select></el-form-item><el-form-item label="抵扣原订单数量"><el-input-number v-model="edit.credit_quantity" :min="1" :max="100000000" :precision="0"/></el-form-item><el-form-item label="替代原因"><el-select v-model="edit.note" filterable allow-create default-first-option clearable placeholder="请选择原因，也可输入后按回车" aria-label="替代原因"><el-option v-for="reason in substitutionReasons" :key="reason" :label="reason" :value="reason"/></el-select></el-form-item></template>
       <template v-else><el-alert :title="matches(editing,edit).length===1?`条码一致：${matches(editing,edit)[0].name}`:matches(editing,edit).length>1?'下单表条码重复':'该柜台未下单此条码'" :type="matches(editing,edit).length===1?'success':'warning'" :closable="false"/></template>
     </el-form></template>
     <template #footer><el-button @click="editing=null">取消</el-button><el-button type="primary" @click="saveEdit" :disabled="editLoading">应用到本项</el-button></template>
