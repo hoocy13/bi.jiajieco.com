@@ -32,6 +32,35 @@ const stageLabels={unmatched:'未匹配',ready:'待确认',confirmed:'已关联'
 const stageType={unmatched:'warning',ready:'primary',confirmed:'success',excluded:'info',sample:'info'}
 const stageCounts=computed(()=>{const counts={all:receipt.value?.rows.length||0,unmatched:0,ready:0,confirmed:0,excluded:0,sample:0};for(const row of receipt.value?.rows||[])counts[stage(row)]++;return counts})
 const visibleRows=computed(()=>{const q=search.value.trim().toLowerCase();return sortReceiptLines((receipt.value?.rows||[]).filter(r=>(workState.value==='all'||stage(r)===workState.value)&&(lineType.value==='all'||(lineType.value==='other'?!['正装','小样'].includes(r.product_type):r.product_type===lineType.value))&&(!q||`${r.name} ${r.code} ${r.barcode}`.toLowerCase().includes(q))),stage)})
+const expandedProducts = reactive(new Set())
+const productGroups = computed(() => {
+  const groups = new Map()
+  for (const row of visibleRows.value) {
+    if (!row.barcode) continue
+    const productKey = JSON.stringify([stage(row), row.product_type, row.code, row.barcode])
+    if (!groups.has(productKey)) groups.set(productKey, { key: productKey, rows: [], quantity: 0 })
+    const group = groups.get(productKey)
+    group.rows.push(row)
+    group.quantity += Number(row.quantity)
+  }
+  const byRow = new Map()
+  for (const group of groups.values()) {
+    if (group.rows.length < 2) continue
+    for (const row of group.rows) byRow.set(row.id, group)
+  }
+  return byRow
+})
+const groupFor = row => productGroups.value.get(row.id)
+const groupLeader = row => groupFor(row)?.rows[0] === row
+const groupCollapsed = row => groupFor(row) && !expandedProducts.has(groupFor(row).key)
+const summaryRow = row => groupLeader(row) && groupCollapsed(row)
+function toggleProduct(row) {
+  const { key } = groupFor(row)
+  if (expandedProducts.has(key)) expandedProducts.delete(key)
+  else expandedProducts.add(key)
+  nextTick(() => table.value?.doLayout())
+}
+watch(() => props.modelValue, () => expandedProducts.clear())
 const selectedActions=computed(()=>selectedReceiptActions(selection.value,ready))
 const hasSelectable=computed(()=>receipt.value?.rows.some(row=>editable(row)||canReleaseReceiptLine(row)))
 const label=d=>{const b=batch(d?.batch_id);return b?`${b.month} · ${b.name} · ${sources(b.id).find(s=>s.id===d.source_id)?.name||'未选柜台'}`:'未选批次'}
@@ -199,18 +228,18 @@ async function close(done){if(busy.value)return;if(draftChanged.value){try{await
         <el-radio-group class="workspace-tabs" v-model="workState" @change="clearSelection" :disabled="busy||loading" aria-label="商品处理状态"><el-radio-button value="all">全部 {{stageCounts.all}}</el-radio-button><el-radio-button value="unmatched">未匹配 {{stageCounts.unmatched}}</el-radio-button><el-radio-button value="ready">待确认 {{stageCounts.ready}}</el-radio-button><el-radio-button value="confirmed">已关联 {{stageCounts.confirmed}}</el-radio-button><el-radio-button v-if="stageCounts.excluded" value="excluded">已排除 {{stageCounts.excluded}}</el-radio-button><el-radio-button v-if="stageCounts.sample" value="sample">小样 {{stageCounts.sample}}</el-radio-button></el-radio-group>
         <div class="selection-controls"><el-input v-model="search" clearable placeholder="商品 / 编码 / 条码" aria-label="单内商品搜索" @input="clearSelection"/><el-select v-if="Object.keys(receipt.type_counts||{}).length>1" v-model="lineType" aria-label="商品分类" @change="clearSelection"><el-option value="all" label="全部分类"/><el-option value="正装" label="正装"/><el-option value="小样" label="小样"/><el-option value="other" label="待核实"/></el-select><el-button v-if="hasSelectable" @click="selectVisible" :disabled="busy||!visibleRows.length">全选当前</el-button><el-button v-if="receipt.rows.some(purchasable)" @click="selectReady" :disabled="busy||!visibleRows.some(ready)">勾选匹配项</el-button><span class="sort-hint">未匹配优先</span></div>
         <details v-if="receipt.rows.some(purchasable)" class="advanced-target"><summary>批量设置归属</summary><div class="target-controls"><el-select v-model="defaultBatch" filterable placeholder="月份 / 批次" aria-label="整单默认批次" @change="defaultBatchChanged" :disabled="busy"><el-option v-for="b in batches" :key="b.id" :value="b.id" :label="`${b.month} · ${b.name}`"/></el-select><el-select v-model="defaultSource" filterable placeholder="选择柜台" aria-label="整单默认柜台" :disabled="busy"><el-option v-for="s in sources(defaultBatch)" :key="s.id" :value="s.id" :label="s.name"/></el-select><el-button @click="applyDefault" :disabled="busy||!selectedActions.exclude.length">应用到所选</el-button><el-button @click="rememberCounter" :disabled="busy||!defaultBatch||!defaultSource">记住柜台对应</el-button></div></details>
-        <div class="receipt-lines"><el-table ref="table" :data="visibleRows" row-key="id" height="100%" @selection-change="selection=$event" :row-class-name="({row})=>`line-${stage(row)}`" :empty-text="loading?'读取中':'没有符合条件的商品'">
+        <div class="receipt-lines"><el-table ref="table" :data="visibleRows" row-key="id" height="100%" @selection-change="selection=$event" :row-class-name="({row})=>[`line-${stage(row)}`, groupCollapsed(row) ? (groupLeader(row) ? 'product-summary' : 'product-hidden') : ''].join(' ')" :empty-text="loading?'读取中':'没有符合条件的商品'">
           <el-table-column v-if="hasSelectable" type="selection" width="44" :selectable="row=>!busy&&!receipt.hold?.waiting&&(editable(row)||canReleaseReceiptLine(row))"/>
-          <el-table-column label="入库商品" min-width="320"><template #default="{row}"><div class="product-name">{{row.name}}</div><small class="product-code">{{row.code}} · {{row.barcode||'无条码'}}</small></template></el-table-column>
+          <el-table-column label="入库商品" min-width="320"><template #default="{row}"><div class="product-name">{{row.name}}</div><small class="product-code">{{row.code}} · {{row.barcode||'无条码'}}</small> <el-button v-if="groupLeader(row)" link type="primary" :aria-expanded="!groupCollapsed(row)" @click="toggleProduct(row)">{{groupCollapsed(row)?`展开 ${groupFor(row).rows.length} 条`:'收起明细'}}</el-button></template></el-table-column>
           <el-table-column label="分类" width="75"><template #default="{row}"><el-tag :type="row.product_type==='正装'?'success':row.is_gift?'info':'warning'" effect="plain" size="small">{{typeTag(row)}}</el-tag></template></el-table-column>
-          <el-table-column label="数量" width="80" align="right"><template #default="{row}"><strong class="line-quantity">{{n(row.quantity)}}</strong></template></el-table-column>
-          <el-table-column v-if="receipt.rows.some(r=>r.status!=='gift')" label="归属" min-width="215"><template #default="{row}">{{row.status==='gift'?'—':purchasable(row)?label(drafts[row.id]):[row.batch_label,row.counter].filter(Boolean).join(' · ')||'—'}}</template></el-table-column>
-          <el-table-column label="核对状态" min-width="240"><template #default="{row}">
+          <el-table-column label="数量" width="80" align="right"><template #default="{row}"><strong class="line-quantity">{{n(summaryRow(row)?groupFor(row).quantity:row.quantity)}}</strong></template></el-table-column>
+          <el-table-column v-if="receipt.rows.some(r=>r.status!=='gift')" label="归属" class-name="individual-line-cell" min-width="215"><template #default="{row}">{{row.status==='gift'?'—':purchasable(row)?label(drafts[row.id]):[row.batch_label,row.counter].filter(Boolean).join(' · ')||'—'}}</template></el-table-column>
+          <el-table-column label="核对状态" class-name="individual-line-cell" min-width="240"><template #default="{row}">
             <el-tag :type="stageType[stage(row)]" effect="light" size="small">{{stageLabels[stage(row)]}}</el-tag>
             <template v-if="purchasable(row)&&drafts[row.id]"><template v-if="drafts[row.id].mode==='substitute'"><small>替代 {{rowOrders(drafts[row.id]).find(p=>p.id===drafts[row.id].product_id)?.name}} · 抵扣 {{n(drafts[row.id].credit_quantity)}}</small><small v-if="drafts[row.id].split">正常到货 {{n(Number(row.quantity)-drafts[row.id].credit_quantity)}} 件</small></template><template v-else-if="matches(row,drafts[row.id]).length===1"><small>下单 {{n(matches(row,drafts[row.id])[0].ordered)}} · 待到 {{n(matches(row,drafts[row.id])[0].waiting)}}</small></template><small v-if="!ready(row)">{{compactReason(row)}}</small><small v-if="drafts[row.id].automatic&&drafts[row.id].batch_id!==defaultBatch">其他批次 · {{batch(drafts[row.id].batch_id)?.month}}</small></template>
             <template v-else><small v-if="canReleaseReceiptLine(row)&&!['confirmed','excluded'].includes(row.status)">{{compactReason(row)}}</small><small v-if="row.mode==='substitute'">替代到货 · 抵扣 {{n(row.credit_quantity)}}<template v-if="row.normal_quantity||drafts[row.id]?.split"> · 正常到货 {{n(row.normal_quantity||Number(row.quantity)-row.credit_quantity)}}</template></small><small v-if="row.note" class="line-note">{{row.note}}</small></template>
           </template></el-table-column>
-          <el-table-column label="操作" width="135" fixed="right"><template #default="{row}"><el-button v-if="purchasable(row)" link type="primary" @click="openEdit(row)" :disabled="busy||receipt.hold?.waiting">调整归属</el-button><el-button v-if="canAddSplit(row)" link type="primary" @click="openEdit(row)" :disabled="busy||receipt.hold?.waiting">拆分</el-button><el-button v-if="canReleaseReceiptLine(row)" link @click="action('release',[row])" :disabled="busy">{{row.status==='excluded'?'恢复':'解除'}}</el-button><el-button link @click="openHistory(row)" :disabled="busy">记录</el-button></template></el-table-column>
+          <el-table-column label="操作" class-name="individual-line-cell" width="135" fixed="right"><template #default="{row}"><el-button v-if="purchasable(row)" link type="primary" @click="openEdit(row)" :disabled="busy||receipt.hold?.waiting">调整归属</el-button><el-button v-if="canAddSplit(row)" link type="primary" @click="openEdit(row)" :disabled="busy||receipt.hold?.waiting">拆分</el-button><el-button v-if="canReleaseReceiptLine(row)" link @click="action('release',[row])" :disabled="busy">{{row.status==='excluded'?'恢复':'解除'}}</el-button><el-button link @click="openHistory(row)" :disabled="busy">记录</el-button></template></el-table-column>
         </el-table></div>
       </template>
     </div>
@@ -247,6 +276,8 @@ async function close(done){if(busy.value)return;if(draftChanged.value){try{await
 .el-form :deep(.el-select){width:100%}.audit-entry{padding:12px 0;border-bottom:1px solid var(--border-color,#ebeef5)}.audit-entry p{margin:6px 0}.receipt-workspace>.el-alert{flex-shrink:0}
 @media(max-width:760px){.receipt-heading{align-items:flex-start}.receipt-heading strong{font-size:17px}.receipt-meta{gap:6px 12px}.classification-summary{justify-content:flex-end}.selection-controls>.el-input{width:100%}.sort-hint{display:none}.workspace-tabs :deep(.el-radio-button__inner){padding:8px 10px}.workspace-footer{align-items:flex-start;flex-direction:column}.footer-actions{width:100%;justify-content:flex-end}.target-controls>.el-select{width:100%}}
 @media(max-height:650px){.receipt-workspace{height:auto;min-height:450px}.receipt-lines{height:260px;flex:none}}
+.receipt-lines :deep(.product-hidden){display:none}
+.receipt-lines :deep(.product-summary .individual-line-cell .cell),.receipt-lines :deep(.product-summary .el-table-column--selection .cell){visibility:hidden}
 </style>
 
 <style>
