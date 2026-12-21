@@ -143,6 +143,32 @@ class InboundTest(unittest.TestCase):
         self.assertEqual(self.client.get(self.base+f'/progress/{self.batch.id}').json()['data']['received'],{'p:s':99})
         self.db.refresh(self.batch);self.assertEqual(self.batch.document,doc)
 
+    def test_split_existing_substitution_preserves_82_and_adds_146(self):
+        doc = deepcopy(self.batch.document)
+        normal = doc['products'][0]
+        normal['orders']['s'] = 1500
+        doc['products'].append({**deepcopy(normal), 'id': 'replacement', 'code': 'F7804401',
+                                'barcode': '4401', 'orders': {'s': 82}})
+        self.batch.document = doc
+        self.db.commit()
+        self.sync([self.row(quantity=1354), self.row('r2', quantity=228)])
+        rows = self.receipts()['rows'][0]['lines']
+        payload = self.assignments(rows)
+        payload[1].update(mode='substitute', product_id='replacement', credit_quantity=82, note='规格替换')
+        endpoint = self.base+'/receipt-confirmations'
+        self.assertEqual(self.client.post(endpoint, json={'lines': payload}).status_code, 200)
+        detail = self.client.get(self.base+'/receipts/doc1', params={'brand':'兰蔻'}).json()['data']
+        row = next(r for r in detail['rows'] if r['credit_quantity'] == 82)
+        split = {**payload[1], 'revision': row['revision'], 'normal_quantity': 146}
+        self.assertEqual(self.client.post(endpoint, json={'lines': [{**split, 'normal_quantity': 147}]}).status_code, 422)
+        result = self.client.post(endpoint, json={'lines': [split]})
+        self.assertEqual(result.status_code, 200, result.text)
+        progress = self.client.get(self.base+f'/progress/{self.batch.id}').json()['data']
+        self.assertEqual(progress['normal_received'], {'p:s': 1500})
+        self.assertEqual(progress['substituted'], {'replacement:s': 82})
+        self.assertEqual(progress['summary']['waiting_total'], 0)
+        self.assertEqual(self.client.post(endpoint, json={'lines': [split]}).status_code, 409)
+
     def test_substitution_validation_and_multi_batch_conflict_roll_back_all(self):
         self.sync([self.row(),self.row('r2',barcode='sub')])
         rows=self.receipts()['rows'][0]['lines'];payload=self.assignments(rows)

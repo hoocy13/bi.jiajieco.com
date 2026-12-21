@@ -78,6 +78,8 @@ class InboundSubstitution(Base):
     line_id: Mapped[int] = mapped_column(ForeignKey('group_buy_inbound_lines.id'), primary_key=True)
     credit_quantity: Mapped[int] = mapped_column()
     source_quantity: Mapped[str] = mapped_column(String(64))
+    normal_product_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    normal_quantity: Mapped[int | None] = mapped_column(nullable=True)
 
 
 class InboundSync(Base):

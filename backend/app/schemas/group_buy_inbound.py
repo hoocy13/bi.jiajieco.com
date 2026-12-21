@@ -39,6 +39,7 @@ class ReceiptAssignment(LineVersion):
     product_id: str | None = Field(default=None, max_length=32)
     mode: Literal['normal', 'substitute'] = 'normal'
     credit_quantity: int | None = Field(default=None, gt=0, le=100_000_000)
+    normal_quantity: int | None = Field(default=None, gt=0, le=100_000_000)
     note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ''
 
 

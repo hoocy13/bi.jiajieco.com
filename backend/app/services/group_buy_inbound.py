@@ -232,7 +232,23 @@ def valid_target(line, ctx):
         or (not substitution and line.snapshot['barcode'] != line.target_barcode) or source_issue(line.snapshot)
         or (substitution and Decimal(substitution.source_quantity) != Decimal(line.snapshot['quantity']))):
         return None
+    if substitution and substitution.normal_quantity:
+        normal = next((p for p in batch.document['products'] if p['id'] == substitution.normal_product_id), None)
+        if (not normal or not normal['orders'].get(source['id'], 0)
+            or normal['barcode'].strip() != line.snapshot['barcode']
+            or substitution.normal_quantity + substitution.credit_quantity != Decimal(line.snapshot['quantity'])):
+            return None
     return batch, source, product
+
+
+def arrival_parts(line, ctx):
+    sub = ctx[4].get(line.id)
+    if not sub:
+        return [(line.product_id, int(Decimal(line.snapshot['quantity'])), False)]
+    parts = [(line.product_id, sub.credit_quantity, True)]
+    if sub.normal_quantity:
+        parts.append((sub.normal_product_id, sub.normal_quantity, False))
+    return parts
 
 
 def classify(line, ctx, target_batch=None):
@@ -245,7 +261,8 @@ def classify(line, ctx, target_batch=None):
     batches, counters, aliases, _ = ctx[:4]
     substitution = ctx[4].get(line.id)
     row.update(mode='substitute' if substitution else 'normal',
-               credit_quantity=substitution.credit_quantity if substitution else None, source_issue=source_issue(s))
+               credit_quantity=substitution.credit_quantity if substitution else None,
+               normal_quantity=substitution.normal_quantity if substitution else None, source_issue=source_issue(s))
     if line.status == 'excluded':
         row.update(status='excluded', reason='已排除')
         return row
@@ -516,14 +533,17 @@ def progress(db, batch_id, product_id='', source_id=''):
         if not valid_target(line, ctx):
             review += 1
             continue
-        key = line.product_id+':'+line.source_id
-        substitution = ctx[4].get(line.id)
-        quantity = substitution.credit_quantity if substitution else int(Decimal(line.snapshot['quantity']))
-        received[key] = received.get(key, 0) + quantity
-        bucket = substituted if substitution else normal_received
-        bucket[key] = bucket.get(key, 0) + quantity
-        if (product_id or source_id) and (not product_id or product_id == line.product_id) and (not source_id or source_id == line.source_id):
-            details.append(classify(line, ctx, batch.id))
+        for target_id, quantity, is_substitute in arrival_parts(line, ctx):
+            key = target_id+':'+line.source_id
+            received[key] = received.get(key, 0) + quantity
+            bucket = substituted if is_substitute else normal_received
+            bucket[key] = bucket.get(key, 0) + quantity
+            if (product_id or source_id) and (not product_id or product_id == target_id) and (not source_id or source_id == line.source_id):
+                detail = classify(line, ctx, batch.id)
+                if not is_substitute and detail['normal_quantity']:
+                    detail.update(mode='normal', quantity=quantity, credit_quantity=None)
+                if product_id or not detail['normal_quantity'] or is_substitute:
+                    details.append(detail)
     review += db.scalar(select(text('count(*)')).select_from(InboundLine).where(InboundLine.batch_id == batch.id, InboundLine.status == 'review')) or 0
     stamp = db.scalar(select(InboundSync).where(InboundSync.scope.like(batch.brand+'|%')).order_by(InboundSync.finished_at.desc()).limit(1))
     products = {}
@@ -649,9 +669,9 @@ def recommend_receipt(db, lines, rows, ctx):
     received = {}
     for line in db.scalars(select(InboundLine).where(InboundLine.status == 'confirmed', InboundLine.brand == lines[0].brand)).all():
         if valid_target(line, ctx):
-            key = (line.batch_id, line.source_id, line.product_id)
-            sub = ctx[4].get(line.id)
-            received[key] = received.get(key, 0) + (sub.credit_quantity if sub else int(Decimal(line.snapshot['quantity'])))
+            for target_id, quantity, _ in arrival_parts(line, ctx):
+                key = (line.batch_id, line.source_id, target_id)
+                received[key] = received.get(key, 0) + quantity
     reservations, scores = {}, {}
     for line, row in zip(lines, rows):
         row['recommendation'] = None
@@ -700,9 +720,9 @@ def similarity_context(db, ctx, brand):
     received = {}
     for line in db.scalars(select(InboundLine).where(InboundLine.brand == brand, InboundLine.status == 'confirmed')):
         if valid_target(line, ctx):
-            key = (line.batch_id, line.source_id, line.product_id)
-            sub = ctx[4].get(line.id)
-            received[key] = received.get(key, 0) + (sub.credit_quantity if sub else int(Decimal(line.snapshot['quantity'])))
+            for target_id, quantity, _ in arrival_parts(line, ctx):
+                key = (line.batch_id, line.source_id, target_id)
+                received[key] = received.get(key, 0) + quantity
     indexes = {}
     for batch in ctx[0].values():
         if batch.brand != brand:
@@ -891,12 +911,20 @@ def confirm_receipt(db, body, operator):
             if locked.rowcount != 1:
                 fail('团购批次已更新，请刷新后重试', 409)
         changes = []
+        planned = {}
+        split_limits = {}
+        arrivals = {bid: progress(db, bid)['received'] for bid in revisions}
         for v in body.lines:
             line = db.get(InboundLine, v.id)
             if not line or line.revision != v.revision:
                 fail('入库明细已更新，请刷新后重试', 409)
             ensure_receipt_available(db, line)
-            if line.status != 'pending' or source_issue(line.snapshot) or purchase_issue(line.snapshot):
+            old_sub = ctx[4].get(line.id)
+            add_split = (line.status == 'confirmed' and old_sub and not old_sub.normal_quantity
+                         and v.mode == 'substitute' and v.normal_quantity and valid_target(line, ctx)
+                         and (line.batch_id, line.source_id, line.product_id, old_sub.credit_quantity)
+                         == (v.batch_id, v.source_id, v.product_id, v.credit_quantity))
+            if (line.status != 'pending' and not add_split) or source_issue(line.snapshot) or purchase_issue(line.snapshot):
                 fail('所选明细不能确认：'+(source_issue(line.snapshot) or purchase_issue(line.snapshot) or '请先解除原处理状态'), 409)
             batch = ctx[0].get(v.batch_id)
             if not batch or batch.brand != line.brand:
@@ -922,14 +950,38 @@ def confirm_receipt(db, body, operator):
                     fail('条码相同请使用正常到货')
             values = {'status': 'confirmed', 'batch_id': batch.id, 'source_id': source['id'],
                 'product_id': product['id'], 'target_barcode': product.get('barcode', '').strip()}
-            changes.append((line, v, values))
-        for line, v, values in changes:
+            normal_id = None
+            if v.normal_quantity:
+                if v.mode != 'substitute' or v.normal_quantity + v.credit_quantity != Decimal(line.snapshot['quantity']):
+                    fail('正常数量与替代抵扣数量之和必须等于实收数量')
+                matches = [p for p in ordered if line.snapshot['barcode'] and p['barcode'].strip() == line.snapshot['barcode']]
+                if len(matches) != 1:
+                    fail('拆分的正常到货须唯一匹配下单条码')
+                normal_id = matches[0]['id']
+                for target in (matches[0], product):
+                    split_limits[(batch.id, source['id'], target['id'])] = target['orders'][source['id']]
+            parts = [(normal_id, v.normal_quantity)] if normal_id else []
+            if not add_split:
+                parts.append((product['id'], v.credit_quantity if v.mode == 'substitute' else int(Decimal(line.snapshot['quantity']))))
+            for pid, qty in parts:
+                key = (batch.id, source['id'], pid)
+                planned[key] = planned.get(key, 0) + qty
+            changes.append((line, v, values, normal_id, old_sub if add_split else None))
+        for (bid, sid, pid), limit in split_limits.items():
+            if arrivals[bid].get(pid+':'+sid, 0) + planned.get((bid, sid, pid), 0) > limit:
+                fail('拆分数量超过对应商品待到量', 409)
+        for line, v, values, normal_id, old_sub in changes:
             before = {'status': line.status, 'batch_id': line.batch_id, 'source_id': line.source_id, 'product_id': line.product_id}
             cas_line(db, line, v.revision, **values, note=v.note, operator=operator)
-            if v.mode == 'substitute':
-                db.add(InboundSubstitution(line_id=line.id, credit_quantity=v.credit_quantity, source_quantity=line.snapshot['quantity']))
+            if old_sub:
+                old_sub.normal_product_id = normal_id
+                old_sub.normal_quantity = v.normal_quantity
+            elif v.mode == 'substitute':
+                db.add(InboundSubstitution(line_id=line.id, credit_quantity=v.credit_quantity,
+                    source_quantity=line.snapshot['quantity'], normal_product_id=normal_id, normal_quantity=v.normal_quantity))
             audit(db, 'confirm', operator, {'before': before, 'after': values, 'mode': v.mode,
                 'source_quantity': line.snapshot['quantity'], 'credit_quantity': v.credit_quantity,
+                'normal_product_id': normal_id, 'normal_quantity': v.normal_quantity,
                 'note': v.note, 'supplier': line.snapshot['supplier']}, line.id)
         db.commit()
         db.expire_all()
@@ -945,7 +997,8 @@ def guard_order_structure(db, batch_id, product_id=None, source_id=None):
     query = select(InboundLine.id).where(InboundLine.batch_id == batch_id,
         InboundLine.status.in_(('confirmed', 'review')))
     if product_id:
-        query = query.where(InboundLine.product_id == product_id)
+        query = query.outerjoin(InboundSubstitution, InboundSubstitution.line_id == InboundLine.id).where(
+            (InboundLine.product_id == product_id) | (InboundSubstitution.normal_product_id == product_id))
     if source_id:
         query = query.where(InboundLine.source_id == source_id)
     if db.scalar(query.limit(1)) is not None:

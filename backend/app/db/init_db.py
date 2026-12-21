@@ -151,6 +151,11 @@ def seed_roles(db: Session) -> dict[str, Role]:
 
 def init_db() -> None:
     Base.metadata.create_all(bind=engine)
+    columns = {c['name'] for c in inspect(engine).get_columns('group_buy_inbound_substitutions')}
+    for name, kind in (('normal_product_id', 'VARCHAR(32)'), ('normal_quantity', 'INTEGER')):
+        if name not in columns:
+            with engine.begin() as connection:
+                connection.execute(text(f'ALTER TABLE group_buy_inbound_substitutions ADD COLUMN {name} {kind}'))
     if "max_tokens" not in {column["name"] for column in inspect(engine).get_columns("ocr_jobs")}:
         with engine.begin() as connection:
             connection.execute(text("ALTER TABLE ocr_jobs ADD COLUMN max_tokens INTEGER NOT NULL DEFAULT 4096"))

@@ -9,7 +9,7 @@ const props=defineProps({modelValue:String,brand:String,options:Object,initialBa
 const emit=defineEmits(['update:modelValue','changed'])
 const receipt=ref(null),loading=ref(false),busy=ref(false),failure=ref(''),selection=ref([]),table=ref(null)
 const drafts=reactive({}),orders=reactive({}),defaultBatch=ref(null),defaultSource=ref(''),search=ref('')
-const editing=ref(null),edit=reactive({batch_id:null,source_id:'',mode:'normal',product_id:'',credit_quantity:1,note:''}),editLoading=ref(false)
+const editing=ref(null),edit=reactive({batch_id:null,source_id:'',mode:'normal',product_id:'',credit_quantity:1,split:false,note:''}),editLoading=ref(false)
 const substitutionReasons = ['规格替换', '柜台换色', '柜台换款', '新旧包装更换', '原商品缺货']
 const history=ref(null),historyRows=ref([])
 const draftChanged=ref(false),lineType=ref('all'),workState=ref('all')
@@ -23,8 +23,11 @@ const matches=(row,d)=>rowOrders(d).filter(p=>row.barcode&&p.barcode===row.barco
 const editable=row=>['pending','ready'].includes(row.status)&&!canReleaseReceiptLine(row)
 const purchasable=row=>editable(row)&&row.purchase_eligible
 const typeTag=row=>row.is_gift?'小样':row.product_type||'未分类'
-const ready=row=>purchasable(row)&&['待确认','替代待确认'].includes(reason(row))
-const stage=row=>receiptLineStage(row,ready(row))
+const canAddSplit = row => row.status === 'confirmed' && row.mode === 'substitute' &&
+  !row.normal_quantity && row.credit_quantity > 0 && row.credit_quantity < Number(row.quantity)
+const ready = row => (canAddSplit(row) && drafts[row.id]?.split) ||
+  (purchasable(row) && ['待确认','替代待确认'].includes(reason(row)))
+const stage=row=>canAddSplit(row)&&ready(row)?'ready':receiptLineStage(row,ready(row))
 const stageLabels={unmatched:'未匹配',ready:'待确认',confirmed:'已关联',excluded:'已排除',sample:'小样'}
 const stageType={unmatched:'warning',ready:'primary',confirmed:'success',excluded:'info',sample:'info'}
 const stageCounts=computed(()=>{const counts={all:receipt.value?.rows.length||0,unmatched:0,ready:0,confirmed:0,excluded:0,sample:0};for(const row of receipt.value?.rows||[])counts[stage(row)]++;return counts})
@@ -90,7 +93,7 @@ async function defaultBatchChanged(){defaultSource.value='';if(!defaultBatch.val
 async function applyDefault(){
   if(!selectedActions.value.exclude.length||!defaultBatch.value||!defaultSource.value)return ElMessage.warning('请选择待处理商品、批次和柜台')
   busy.value=true
-  try{await fetchOrders(selection.value[0].id,{batch_id:defaultBatch.value,source_id:defaultSource.value});for(const row of selection.value)if(purchasable(row))Object.assign(drafts[row.id],{batch_id:defaultBatch.value,source_id:defaultSource.value,mode:'normal',product_id:'',note:'',manual:true,automatic:false,suggestionIssue:''});draftChanged.value=true}catch{}finally{busy.value=false}
+  try{await fetchOrders(selection.value[0].id,{batch_id:defaultBatch.value,source_id:defaultSource.value});for(const row of selection.value)if(purchasable(row))Object.assign(drafts[row.id],{batch_id:defaultBatch.value,source_id:defaultSource.value,mode:'normal',split:false,product_id:'',note:'',manual:true,automatic:false,suggestionIssue:''});draftChanged.value=true}catch{}finally{busy.value=false}
 }
 async function rememberCounter(){
   const b=batch(defaultBatch.value),s=sources(defaultBatch.value).find(s=>s.id===defaultSource.value)
@@ -113,7 +116,7 @@ async function adoptSuggestion(){
     table.value?.clearSelection();defaultBatch.value=b.id;defaultSource.value=d.source_id
     let count=0
     for(const item of plan){
-      Object.assign(drafts[item.id],d,{mode:'normal',product_id:'',note:'',manual:true,automatic:false,suggestionIssue:item.issue})
+      Object.assign(drafts[item.id],d,{mode:'normal',split:false,product_id:'',note:'',manual:true,automatic:false,suggestionIssue:item.issue})
       if(item.selectable){table.value?.toggleRowSelection(receipt.value.rows.find(r=>r.id===item.id),true);count++}
     }
     if(plan.length)draftChanged.value=true
@@ -121,7 +124,19 @@ async function adoptSuggestion(){
     else ElMessage.warning(suggestionIssues.value.reasons||'无可勾选项')
   }catch{}finally{busy.value=false}
 }
-async function openEdit(row){editing.value=row;Object.assign(edit,drafts[row.id]);await loadEditOrders()}
+async function openEdit(row){
+  editing.value=row
+  const existing=canAddSplit(row)
+    ? { mode:'substitute', batch_id:row.batch_id, source_id:row.source_id,
+        product_id:row.product_id, credit_quantity:row.credit_quantity, note:row.note, split:true }
+    : { split:false, ...drafts[row.id] }
+  Object.assign(edit,existing)
+  await loadEditOrders()
+}
+const splitNormal = computed(() => edit.split && editing.value
+  ? Number(editing.value.quantity) - Number(edit.credit_quantity) : 0)
+const splitMatch = computed(() => editing.value ? matches(editing.value,edit) : [])
+
 async function loadEditOrders(){const token=++editSequence;editLoading.value=true;try{await fetchOrders(editing.value.id,{...edit})}catch{}finally{if(token===editSequence)editLoading.value=false}}
 async function editBatchChanged(){edit.source_id='';edit.product_id='';if(!edit.batch_id)return;const token=++editSequence;editLoading.value=true;try{const r=await getInboundComparison(editing.value.id,{batch_id:edit.batch_id});if(token!==editSequence)return;edit.source_id=r.data.source_id||'';if(edit.source_id)orders[key(edit)]=r.data.orders}catch{}finally{if(token===editSequence)editLoading.value=false}}
 async function saveEdit(){
@@ -133,7 +148,11 @@ async function saveEdit(){
     return ElMessage.warning('请填写替代商品、抵扣数量和原因')
   }
   if(edit.mode==='substitute'&&note.length>500)return ElMessage.warning('替代原因不能超过500字')
-  drafts[row.id]={...edit,note,manual:true,automatic:false,suggestionIssue:''}
+  if(edit.mode==='substitute'&&edit.split&&
+     (splitNormal.value<=0||splitMatch.value.length!==1||splitNormal.value>splitMatch.value[0].waiting)){
+    return ElMessage.warning('正常部分须唯一匹配同条码商品，且数量不能超过待到量')
+  }
+  drafts[row.id]={...edit,split:edit.mode==='substitute'&&edit.split,note,manual:true,automatic:false,suggestionIssue:''}
   draftChanged.value=true
   editing.value=null
   if(!receipt.value?.hold?.waiting&&ready(row)){
@@ -148,7 +167,7 @@ async function confirm(){
   const targetLabels=[...new Set(rows.map(r=>label(drafts[r.id])))].join('；')
   try{await ElMessageBox.confirm(`确认将所选 ${rows.length} 项关联到：${targetLabels}？其中替代到货 ${rows.filter(r=>drafts[r.id].mode==='substitute').length} 项。`,'确认入库归属',{confirmButtonText:'确认所选',cancelButtonText:'取消'})}catch{return}
   busy.value=true
-  try{await confirmInboundReceipt({lines:rows.map(r=>{const d=drafts[r.id];return {id:r.id,revision:r.revision,batch_id:d.batch_id,batch_revision:batch(d.batch_id).revision,source_id:d.source_id,mode:d.mode,product_id:d.mode==='substitute'?d.product_id:undefined,credit_quantity:d.mode==='substitute'?d.credit_quantity:undefined,note:d.note}})});ElMessage.success(`已关联 ${rows.length} 项`);emit('changed');await load()}catch{failure.value='未保存所选明细，请核对提示并刷新单据后重试。';emit('changed')}finally{busy.value=false}
+  try{await confirmInboundReceipt({lines:rows.map(r=>{const d=drafts[r.id];return {id:r.id,revision:r.revision,batch_id:d.batch_id,batch_revision:batch(d.batch_id).revision,source_id:d.source_id,mode:d.mode,product_id:d.mode==='substitute'?d.product_id:undefined,credit_quantity:d.mode==='substitute'?d.credit_quantity:undefined,normal_quantity:d.mode==='substitute'&&d.split?Number(r.quantity)-d.credit_quantity:undefined,note:d.note}})});ElMessage.success(`已关联 ${rows.length} 项`);emit('changed');await load()}catch{failure.value='未保存所选明细，请核对提示并刷新单据后重试。';emit('changed')}finally{busy.value=false}
 }
 async function action(action,rows=selection.value){
   if(!rows.length)return
@@ -188,21 +207,21 @@ async function close(done){if(busy.value)return;if(draftChanged.value){try{await
           <el-table-column v-if="receipt.rows.some(r=>r.status!=='gift')" label="归属" min-width="215"><template #default="{row}">{{row.status==='gift'?'—':purchasable(row)?label(drafts[row.id]):[row.batch_label,row.counter].filter(Boolean).join(' · ')||'—'}}</template></el-table-column>
           <el-table-column label="核对状态" min-width="240"><template #default="{row}">
             <el-tag :type="stageType[stage(row)]" effect="light" size="small">{{stageLabels[stage(row)]}}</el-tag>
-            <template v-if="purchasable(row)&&drafts[row.id]"><template v-if="drafts[row.id].mode==='substitute'"><small>替代 {{rowOrders(drafts[row.id]).find(p=>p.id===drafts[row.id].product_id)?.name}} · 抵扣 {{n(drafts[row.id].credit_quantity)}}</small></template><template v-else-if="matches(row,drafts[row.id]).length===1"><small>下单 {{n(matches(row,drafts[row.id])[0].ordered)}} · 待到 {{n(matches(row,drafts[row.id])[0].waiting)}}</small></template><small v-if="!ready(row)">{{compactReason(row)}}</small><small v-if="drafts[row.id].automatic&&drafts[row.id].batch_id!==defaultBatch">其他批次 · {{batch(drafts[row.id].batch_id)?.month}}</small></template>
-            <template v-else><small v-if="canReleaseReceiptLine(row)&&!['confirmed','excluded'].includes(row.status)">{{compactReason(row)}}</small><small v-if="row.mode==='substitute'">替代到货 · 抵扣 {{n(row.credit_quantity)}}</small><small v-if="row.note" class="line-note">{{row.note}}</small></template>
+            <template v-if="purchasable(row)&&drafts[row.id]"><template v-if="drafts[row.id].mode==='substitute'"><small>替代 {{rowOrders(drafts[row.id]).find(p=>p.id===drafts[row.id].product_id)?.name}} · 抵扣 {{n(drafts[row.id].credit_quantity)}}</small><small v-if="drafts[row.id].split">正常到货 {{n(Number(row.quantity)-drafts[row.id].credit_quantity)}} 件</small></template><template v-else-if="matches(row,drafts[row.id]).length===1"><small>下单 {{n(matches(row,drafts[row.id])[0].ordered)}} · 待到 {{n(matches(row,drafts[row.id])[0].waiting)}}</small></template><small v-if="!ready(row)">{{compactReason(row)}}</small><small v-if="drafts[row.id].automatic&&drafts[row.id].batch_id!==defaultBatch">其他批次 · {{batch(drafts[row.id].batch_id)?.month}}</small></template>
+            <template v-else><small v-if="canReleaseReceiptLine(row)&&!['confirmed','excluded'].includes(row.status)">{{compactReason(row)}}</small><small v-if="row.mode==='substitute'">替代到货 · 抵扣 {{n(row.credit_quantity)}}<template v-if="row.normal_quantity||drafts[row.id]?.split"> · 正常到货 {{n(row.normal_quantity||Number(row.quantity)-row.credit_quantity)}}</template></small><small v-if="row.note" class="line-note">{{row.note}}</small></template>
           </template></el-table-column>
-          <el-table-column label="操作" width="135" fixed="right"><template #default="{row}"><el-button v-if="purchasable(row)" link type="primary" @click="openEdit(row)" :disabled="busy||receipt.hold?.waiting">调整归属</el-button><el-button v-if="canReleaseReceiptLine(row)" link @click="action('release',[row])" :disabled="busy">{{row.status==='excluded'?'恢复':'解除'}}</el-button><el-button link @click="openHistory(row)" :disabled="busy">记录</el-button></template></el-table-column>
+          <el-table-column label="操作" width="135" fixed="right"><template #default="{row}"><el-button v-if="purchasable(row)" link type="primary" @click="openEdit(row)" :disabled="busy||receipt.hold?.waiting">调整归属</el-button><el-button v-if="canAddSplit(row)" link type="primary" @click="openEdit(row)" :disabled="busy||receipt.hold?.waiting">拆分</el-button><el-button v-if="canReleaseReceiptLine(row)" link @click="action('release',[row])" :disabled="busy">{{row.status==='excluded'?'恢复':'解除'}}</el-button><el-button link @click="openHistory(row)" :disabled="busy">记录</el-button></template></el-table-column>
         </el-table></div>
       </template>
     </div>
-    <template #footer><div class="workspace-footer"><div class="selection-summary"><span>已选 <strong>{{selection.length}}</strong> 项</span><el-button v-if="selection.length" link @click="clearSelection" :disabled="busy">取消选择</el-button></div><div class="footer-actions"><el-button @click="close()" :disabled="busy">关闭</el-button><el-button v-if="receipt?.rows.some(canReleaseReceiptLine)" @click="action('release',selectedActions.release)" :disabled="busy||!selectedActions.release.length">{{selectedActions.release.length&&selectedActions.release.every(r=>r.status==='excluded')?'批量恢复':'批量解除'}}<template v-if="selectedActions.release.length">（{{selectedActions.release.length}}）</template></el-button><el-button v-if="receipt?.rows.some(editable)" @click="action('exclude',selectedActions.exclude)" :disabled="busy||!selectedActions.exclude.length">排除所选<template v-if="selectedActions.exclude.length">（{{selectedActions.exclude.length}}）</template></el-button><el-button v-if="receipt?.rows.some(purchasable)" type="primary" @click="confirm" :disabled="busy||!canConfirm" :loading="busy">确认关联（{{selectedActions.confirm.length}}）</el-button></div></div></template>
+    <template #footer><div class="workspace-footer"><div class="selection-summary"><span>已选 <strong>{{selection.length}}</strong> 项</span><el-button v-if="selection.length" link @click="clearSelection" :disabled="busy">取消选择</el-button></div><div class="footer-actions"><el-button @click="close()" :disabled="busy">关闭</el-button><el-button v-if="receipt?.rows.some(canReleaseReceiptLine)" @click="action('release',selectedActions.release)" :disabled="busy||!selectedActions.release.length">{{selectedActions.release.length&&selectedActions.release.every(r=>r.status==='excluded')?'批量恢复':'批量解除'}}<template v-if="selectedActions.release.length">（{{selectedActions.release.length}}）</template></el-button><el-button v-if="receipt?.rows.some(editable)" @click="action('exclude',selectedActions.exclude)" :disabled="busy||!selectedActions.exclude.length">排除所选<template v-if="selectedActions.exclude.length">（{{selectedActions.exclude.length}}）</template></el-button><el-button v-if="receipt?.rows.some(r=>purchasable(r)||canAddSplit(r))" type="primary" @click="confirm" :disabled="busy||!canConfirm" :loading="busy">确认关联（{{selectedActions.confirm.length}}）</el-button></div></div></template>
   </el-drawer>
   <el-dialog append-to-body :model-value="!!editing" title="调整商品归属" width="min(650px, 96vw)" :close-on-click-modal="false" @close="editing=null">
     <template v-if="editing"><p>{{editing.name}} · 实收 {{n(editing.quantity)}}</p><el-form label-position="top" v-loading="editLoading">
-      <el-form-item label="月份 / 批次"><el-select v-model="edit.batch_id" filterable aria-label="单项归属批次" @change="editBatchChanged"><el-option v-for="b in batches" :key="b.id" :value="b.id" :label="`${b.month} · ${b.name}`"/></el-select></el-form-item>
-      <el-form-item label="柜台"><el-select v-model="edit.source_id" filterable aria-label="单项归属柜台" @change="edit.product_id='';loadEditOrders()"><el-option v-for="s in sources(edit.batch_id)" :key="s.id" :value="s.id" :label="s.name"/></el-select></el-form-item>
-      <el-form-item label="处理方式"><el-radio-group v-model="edit.mode"><el-radio-button value="normal">正常到货</el-radio-button><el-radio-button value="substitute">替代到货</el-radio-button></el-radio-group></el-form-item>
-      <template v-if="edit.mode==='substitute'"><el-form-item label="抵扣哪个下单商品"><el-select v-model="edit.product_id" filterable aria-label="被替代下单商品"><el-option v-for="p in rowOrders(edit)" :key="p.id" :value="p.id" :label="`${p.code} · ${p.name}（尚欠 ${n(p.waiting)}）`"/></el-select></el-form-item><el-form-item label="抵扣原订单数量"><el-input-number v-model="edit.credit_quantity" :min="1" :max="100000000" :precision="0"/></el-form-item><el-form-item label="替代原因"><el-select v-model="edit.note" filterable allow-create default-first-option clearable placeholder="请选择原因，也可输入后按回车" aria-label="替代原因"><el-option v-for="reason in substitutionReasons" :key="reason" :label="reason" :value="reason"/></el-select></el-form-item></template>
+      <el-form-item label="月份 / 批次"><el-select v-model="edit.batch_id" :disabled="canAddSplit(editing)" filterable aria-label="单项归属批次" @change="editBatchChanged"><el-option v-for="b in batches" :key="b.id" :value="b.id" :label="`${b.month} · ${b.name}`"/></el-select></el-form-item>
+      <el-form-item label="柜台"><el-select v-model="edit.source_id" :disabled="canAddSplit(editing)" filterable aria-label="单项归属柜台" @change="edit.product_id='';loadEditOrders()"><el-option v-for="s in sources(edit.batch_id)" :key="s.id" :value="s.id" :label="s.name"/></el-select></el-form-item>
+      <el-form-item label="处理方式"><el-radio-group v-model="edit.mode" :disabled="canAddSplit(editing)"><el-radio-button value="normal">正常到货</el-radio-button><el-radio-button value="substitute">替代到货</el-radio-button></el-radio-group></el-form-item>
+      <template v-if="edit.mode==='substitute'"><el-form-item label="抵扣哪个下单商品"><el-select v-model="edit.product_id" :disabled="canAddSplit(editing)" filterable aria-label="被替代下单商品"><el-option v-for="p in rowOrders(edit)" :key="p.id" :value="p.id" :label="`${p.code} · ${p.name}（尚欠 ${n(p.waiting)}）`"/></el-select></el-form-item><el-form-item label="抵扣原订单数量"><el-input-number v-model="edit.credit_quantity" :disabled="canAddSplit(editing)" :min="1" :max="100000000" :precision="0"/></el-form-item><el-form-item label="拆分到货"><el-checkbox v-model="edit.split" :disabled="canAddSplit(editing)">剩余数量按同条码正常到货</el-checkbox><small v-if="edit.split">正常到货 {{n(splitNormal)}} 件<template v-if="splitMatch.length===1"> · {{splitMatch[0].code}} {{splitMatch[0].name}}</template></small></el-form-item><el-form-item label="替代原因"><el-select v-model="edit.note" filterable allow-create default-first-option clearable placeholder="请选择原因，也可输入后按回车" aria-label="替代原因"><el-option v-for="reason in substitutionReasons" :key="reason" :label="reason" :value="reason"/></el-select></el-form-item></template>
       <template v-else><el-alert :title="matches(editing,edit).length===1?`条码一致：${matches(editing,edit)[0].name}`:matches(editing,edit).length>1?'下单表条码重复':'该柜台未下单此条码'" :type="matches(editing,edit).length===1?'success':'warning'" :closable="false"/></template>
     </el-form></template>
     <template #footer><el-button @click="editing=null">取消</el-button><el-button type="primary" @click="saveEdit" :disabled="editLoading">应用到本项</el-button></template>
