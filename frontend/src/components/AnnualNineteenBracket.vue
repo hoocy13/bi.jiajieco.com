@@ -159,7 +159,9 @@ const nodeName=node=>five.value && positions[node.match.id] ? (node.match.stage=
 .five-board .nineteen-canvas { min-width:1230px }
 .five-board .with-lineups { min-width:1340px }
 .five-board .nineteen-labels { grid-template-columns:repeat(6,1fr); width:100% }
-.five-board .nineteen-champion { top:55%; left:84%; width:15% }
+.five-board .nineteen-champion { left:84%; width:15% }
+/* Before the draw the trophy shares the final column. Anchor its top, independent of trophy height. */
+.five-board:not(.five-drawn) .nineteen-champion { top:calc(50% + 76px); transform:none }
 .five-bye {
   position:absolute; left:34.6667%; width:14%; top:86.8056%; transform:translateY(-50%);
   padding:11px; border:1px solid transparent; border-radius:12px; text-align:left;
@@ -188,7 +190,7 @@ const nodeName=node=>five.value && positions[node.match.id] ? (node.match.stage=
 .compact .nineteen-canvas { min-width:1040px }
 .compact .with-lineups { min-width:1300px }
 .compact .nineteen-labels { grid-template-columns:10% repeat(5,18%) }
-.compact .nineteen-champion { left:82%; width:18%; top:59% }
+.compact .nineteen-champion { left:82%; width:18% }
 .compact .five-bye { left:29.6%; width:14.8% }
 .compact .nineteen-tree { height:800px }
 .compact .nineteen-match.score-only { padding:6px 11px }
