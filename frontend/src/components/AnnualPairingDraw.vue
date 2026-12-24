@@ -1,6 +1,9 @@
 <script setup>
 import { finalistTeamIds } from '../utils/annualFinalists'
-import { ref, onUnmounted } from 'vue'
+import { computed, ref, onUnmounted } from 'vue'
+import AnnualBracketLineup from './AnnualBracketLineup.vue'
+import { compareAnnualOpeningSchedule } from '../utils/annualOpeningSchedule'
+import { sourceId } from '../utils/annualFive'
 const props=defineProps({kind:String,title:String,tournament:Object,busy:Boolean,showNames:Boolean})
 const emit=defineEmits(['start','back'])
 const rows=ref([]), names=ref([]), locked=ref([]), complete=ref(false)
@@ -17,9 +20,27 @@ function sourceTeam(t,source){
  if(kind==='loser'){const m=match(id);return m?.sources.map(s=>s.split(':')[1]).find(x=>x!==m.winner)}
  if(kind==='finalist')return finalistTeamIds(t)[Number(id)]
 }
+const previousRound = computed(() => {
+  const t = props.tournament
+  const stages = {second:['opening','playin'], qualifier:['second']}[props.kind]
+  if (!stages || t.qualification_mode !== 'five-bye') return []
+  return t.matches.filter(m=>stages.includes(m.stage) && m.winner)
+    .sort(compareAnnualOpeningSchedule).map(match=>({
+      match, sides:match.sources.map(source=>{
+        const team=t.teams.find(team=>team.id===sourceId(t,source))
+        return {id:team?.id, name:team?.name, players:props.showNames ? team?.players : []}
+      })
+    }))
+})
+const previousScore = (match,side) => side===0 ? match.score_a : match.score_b
 function resultRows(t){
- const stage={opening:'opening',second:'second',semi:'semi',playin:'playin',qualifier:'qualifier'}[props.kind]
+ const five = props.kind==='qualifier' && t.qualification_mode==='five-bye'
+ const stage=five?'five':{opening:'opening',second:'second',semi:'semi',playin:'playin',qualifier:'qualifier'}[props.kind]
  const result=t.matches.filter(m=>m.stage===stage).map((m,i)=>({id:m.id,label:props.kind==='semi'?`半决赛 ${i+1}`:`第 ${i+1} 组`,names:m.sources.map(s=>teamName(t,sourceTeam(t,s))),teams:m.sources.map(s=>t.teams.find(team=>team.id===sourceTeam(t,s)))}))
+ if(five){
+   const id=sourceTeam(t,t.matches.find(m=>m.stage==='breakout').sources[1])
+   result.push({id:'bye',label:'轮空队 · 对阵败者组胜者',names:[teamName(t,id)],teams:[t.teams.find(team=>team.id===id)]})
+ }
  if(props.kind==='opening')result.unshift({id:'bye',label:'轮空队',names:[teamName(t,t.bye_team_id)],teams:[t.teams.find(team=>team.id===t.bye_team_id)]})
  return result
 }
@@ -27,7 +48,7 @@ function poolNames(){
  const t=props.tournament,close=m=>m.winner&&[m.score_a,m.score_b].sort().join(',')==='1,2'
  let ids
  if(props.kind==='playin')ids=t.matches.filter(m=>m.stage==='opening'&&close(m)).map(m=>sourceTeam(t,'loser:'+m.id))
- if(props.kind==='qualifier')ids=t.matches.filter(m=>m.stage==='second'&&close(m)).map(m=>m.winner)
+ if(props.kind==='qualifier')ids=t.matches.filter(m=>m.stage==='second'&&(t.qualification_mode==='five-bye'||close(m))).map(m=>m.winner)
  if(props.kind==='second')ids=t.matches.filter(m=>['opening','playin'].includes(m.stage)).map(m=>m.winner)
  if(props.kind==='semi'){const origins=['C1',...t.matches.filter(m=>m.stage==='second'&&!t.qualification_slots?.includes(m.id)).map(m=>m.id)];ids=origins.map(id=>t.matches.find(m=>m.id===id)?.winner)}
  return t.teams.filter(team=>!ids||ids.includes(team.id)).map(team=>team.name)
@@ -70,7 +91,14 @@ defineExpose({reveal})
  <section class="pairing-stage" :aria-busy="busy">
   <header><span>主持人抽签</span><span>{{waitingNext?'':busy?'正在揭晓':complete?'已保存':''}}</span></header>
   <div class="pairing-title"><h2>{{kind==='opening'?'首轮抽签':title}}</h2></div>
-  <div v-if="!busy&&!complete" class="pairing-wait"><strong>{{kind==='opening'?'19支战队':kind==='second'?'10支战队':kind==='semi'?'四强集结':'突围对决'}}</strong><button class="start-lottery" @click="emit('start')">开始</button></div>
+  <section v-if="!busy && !complete && previousRound.length" class="previous-round">
+    <h3>{{kind==='second'?'19进10':'10进5'}} · 比分与阵容</h3>
+    <div class="previous-grid">
+      <AnnualBracketLineup v-for="row in previousRound" :key="row.match.id"
+        :match="row.match" :sides="row.sides" :score="previousScore" />
+    </div>
+  </section>
+  <div v-if="!busy&&!complete" class="pairing-wait"><strong>{{kind==='opening'?'19支战队':kind==='second'?'10支战队':kind==='qualifier'&&tournament.qualification_mode==='five-bye'?'五强集结':kind==='semi'?'四强集结':'突围对决'}}</strong><button class="start-lottery" @click="emit('start')">开始</button></div>
   <div v-else class="pairing-results" :class="{many:kind==='opening',sequential:busy,'round-summary':kind!=='opening' && complete && !busy}" aria-live="polite">
    <article v-for="(row,r) in rows" v-show="complete||r===rows.length-1" :key="row.id" :class="{bye:row.id==='bye'}"><small>{{row.label}}</small><div><template v-for="(_,i) in row.names" :key="i"><span v-if="i" class="pairing-vs">VS</span><b :class="{rolling:busy&&!locked.includes(slotIndex(r,i)),locked:locked.includes(slotIndex(r,i))}">{{names[slotIndex(r,i)]||'待揭晓'}}</b></template></div><section v-if="rowRevealed(row,r)" class="pairing-lineups" :class="{single:row.teams.length===1}" aria-label="双方阵容"><section v-for="(team,side) in row.teams" :key="team?.id||side" class="lineup-team"><h3>{{team?.name||'待定'}}</h3><div v-for="(player,index) in showNames?(team?.players||[]):[]" :key="player.id||index" class="lineup-player"><span>{{player.role}}</span><strong>{{player.name}}<small v-if="player.is_captain||team.captain_id===player.id" class="lineup-captain">队长</small></strong></div><p v-if="!showNames||!team?.players?.length" class="lineup-private">队员未公开</p></section></section></article>
   </div>
@@ -121,4 +149,15 @@ defineExpose({reveal})
 @media (max-width: 560px) {
   .pairing-results.round-summary { grid-template-columns: minmax(0, 1fr); }
 }
+</style>
+
+<style scoped>
+@media (min-width: 1050px) {
+  .pairing-results.round-summary:has(.bye) { grid-template-columns:repeat(3,minmax(0,1fr)); max-width:1320px }
+}
+.previous-round h3 { font-size:15px; margin:0 0 14px; color:var(--event-control-text) }
+.previous-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px }
+.previous-grid .lineups { background:var(--event-card-bg); border:1px solid var(--event-control-border); border-radius:12px; padding:14px }
+@media(max-width:1350px){ .previous-grid { grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr)) } }
+.round-summary .bye .pairing-lineups { grid-template-columns:minmax(0,1fr) }
 </style>

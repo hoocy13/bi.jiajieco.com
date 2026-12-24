@@ -2,13 +2,13 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import QRCode from 'qrcode'
-const props = defineProps({ modelValue: Boolean, settings: Object, busy: Boolean, runCommand: Function })
+const props = defineProps({ five: Boolean, modelValue: Boolean, settings: Object, busy: Boolean, runCommand: Function })
 const emit = defineEmits(['update:modelValue'])
 const enabled = ref(false)
 const showNames = ref(false)
 const drawEnabled = ref(false)
 const lotterySwitches=ref({second:false,opening:false,playin:false,qualifier:false,semi:false})
-const lotteryLabels={opening:'首轮签位抽取',second:'10进5对阵抽取',playin:'突围挑战队伍抽取',qualifier:'四强突围对阵抽取',semi:'四强半决赛对阵抽取'}
+const lotteryLabels=()=>props.five ? {opening:'首轮签位抽取',second:'10进5对阵抽取',qualifier:'五强对阵及轮空抽取'} : {opening:'首轮签位抽取',second:'10进5对阵抽取',playin:'突围挑战队伍抽取',qualifier:'四强突围对阵抽取',semi:'四强半决赛对阵抽取'}
 const qr = ref('')
 const url = computed(() => props.settings?.token ? `${location.origin}/events/annual-games` : '')
 const localOnly = computed(() => ['127.0.0.1', 'localhost'].includes(location.hostname))
@@ -29,7 +29,7 @@ async function copy() {
     <div class="setting"><span>开启公开访问</span><el-switch v-model="enabled" :disabled="busy" aria-label="开启公开访问" /></div>
     <div class="setting"><span>公开队员姓名与比赛位置</span><el-switch v-model="showNames" :disabled="busy" aria-label="公开队员姓名与比赛位置" /></div>
     <div class="setting"><span>队伍人员抽取</span><el-switch v-model="drawEnabled" :disabled="busy" aria-label="队伍人员抽取" /></div>
-    <div v-for="(label,key) in lotteryLabels" :key="key" class="setting"><span>{{label}}</span><el-switch v-model="lotterySwitches[key]" :disabled="busy" :aria-label="label" /></div>
+    <div v-for="(label,key) in lotteryLabels()" :key="key" class="setting"><span>{{label}}</span><el-switch v-model="lotterySwitches[key]" :disabled="busy" :aria-label="label" /></div>
     <p class="muted">主持人需登录管理账号，观众只能观看。以上开关独立控制，各阶段互不影响。队伍抽齐后可关闭人员抽取，仅开启首轮签位；测试时可“重置签位，保留队伍”，无需重新抽人。自动保存进度，完整抽选最多保留5次。重新组队前请先放弃本次抽选。</p>
     <p class="muted">默认仅公开队名。部门、段位、内部评分与演练数据均不公开。关闭后原链接立即停止提供赛事数据。</p>
     <section v-if="settings?.enabled && url" class="sharing"><el-alert v-if="localOnly" title="当前是本地预览链接，部署到外网域名后才能发给外部观众。" type="info" :closable="false" /><img v-if="qr" :src="qr" alt="公开观赛二维码" /><el-input :model-value="url" readonly aria-label="公开观赛链接" /><div><el-button @click="copy">复制链接</el-button><el-button tag="a" :href="url" target="_blank" rel="noopener">预览观赛页</el-button></div></section>

@@ -191,7 +191,7 @@ onUnmounted(() => { clearInterval(pollTimer); clearInterval(animationTimer); cle
 
 <template>
   <main class="annual-match annual-theme" :class="{ 'screen-mode': screen }" v-loading="busy">
-    <AnnualPublicSettings v-if="state && mode === 'real'" v-model="publicDialog" :settings="state.public_view" :busy="busy" :run-command="command" />
+    <AnnualPublicSettings v-if="state && mode === 'real'" v-model="publicDialog" :five="state.tournament?.qualification_mode === 'five-bye'" :settings="state.public_view" :busy="busy" :run-command="command" />
     <header class="event-toolbar">
       <div class="event-heading"><h1>王者荣耀 <span>5V5 年会赛事</span></h1><span v-if="state && !screen && tab === 'draw'" class="event-summary">第 {{ state.round }} 轮 · 待分配 {{ waitingPlayers.length }} 人 · 已上场 {{ played.size }} 人</span></div>
       <div class="toolbar-actions">
@@ -203,7 +203,7 @@ onUnmounted(() => { clearInterval(pollTimer); clearInterval(animationTimer); cle
     <el-alert v-if="error" class="event-alert" type="error" :closable="false" :title="error" show-icon><el-button size="small" @click="load()">重新加载</el-button></el-alert>
     <template v-if="state">
       <el-tabs v-if="!screen" v-model="tab">
-        <el-tab-pane label="全赛程" name="schedule" /><el-tab-pane label="四强战报" name="reports" /><el-tab-pane :label="`${state.tournament.teams.length}支队伍`" name="teams" /><el-tab-pane label="人员与位置" name="players" /><el-tab-pane :label="`抽签记录（${(state.team_draw_history || []).length}）`" name="history" />
+        <el-tab-pane label="全赛程" name="schedule" /><el-tab-pane :label="state.tournament.qualification_mode === 'five-bye' ? '五强战报' : '四强战报'" name="reports" /><el-tab-pane :label="`${state.tournament.teams.length}支队伍`" name="teams" /><el-tab-pane label="人员与位置" name="players" /><el-tab-pane :label="`抽签记录（${(state.team_draw_history || []).length}）`" name="history" />
       </el-tabs>
       <AnnualTournament v-if="screen || ['schedule','teams','reports'].includes(tab)" :tournament="state.tournament" :revision="state.revision" :mode="mode" :screen="screen" :busy="busy || dirty" :view="screen ? 'schedule' : tab" :run-command="command" />
       <template v-if="!screen && tab === 'draw'">

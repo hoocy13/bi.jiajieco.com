@@ -1,5 +1,12 @@
+.annual-theme :is(.lineups .member, .bye-members) {
+  font: 500 13px/20px "PingFang SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: .35px;
+  color: #514652;
+}
+
 .annual-theme,
 .el-drawer.tournament-drawer {
+  --bracket-line: #a19fa9;
   --event-loser: #909399;
   --event-panel:
     radial-gradient(ellipse 62% 40% at 9% 0%, #c9c5ed, transparent),
@@ -27,14 +34,14 @@
   color: var(--event-control-text);
 }
 
-:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.nineteen-match, .extra-match, .match-card, .directory-card) {
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.nineteen-match, .five-bye, .extra-match, .match-card, .directory-card) {
   background: var(--event-card-bg);
   border-color: var(--event-control-border);
   color: var(--event-control-text);
   box-shadow: 0 5px 16px #60517b0c, inset 0 1px #ffffff55;
 }
 
-:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.flow, .nineteen-labels small, .nineteen-labels > div::after, .nineteen-match header, .extra-match header, .match-meta, .directory-player, .tournament-summary b, .bracket-intro > span:first-child, .qualify-action, .final-seat-pending) {
+:is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.flow, .nineteen-labels small, .nineteen-labels > div::after, .nineteen-match header, .five-bye header, .extra-match header, .match-meta, .directory-player, .tournament-summary b, .bracket-intro > span:first-child, .qualify-action, .final-seat-pending) {
   color: #655875;
 }
 
@@ -56,7 +63,7 @@
 }
 
 :is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.nineteen-tree > svg, .bracket-lines) path {
-  stroke: #a49abc;
+  stroke: var(--bracket-line);
 }
 
 :is(.public-event.annual-theme .event-content, .annual-match.annual-theme .tournament) :is(.tournament-toolbar, .bracket-intro, .stage-labels > div) {

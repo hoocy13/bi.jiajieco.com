@@ -338,7 +338,7 @@ def public_state(token, path=None):
                 ('id', 'stage', 'number', 'sources', 'best_of', 'score_a', 'score_b', 'winner', 'bans')} for m in tournament['matches']]
     if settings.get('show_names'):
         for public, match in zip(matches, tournament['matches']):
-            if match['stage'] in ('semi', 'final') and match.get('reports'):
+            if match['stage'] in ('semi', 'final', 'five', 'upper', 'lower', 'breakout', 'ticket') and match.get('reports'):
                 public['reports'] = public_reports(match)
     updated = max([settings.get('updated_at', '')] + [m.get('updated_at', '') for m in tournament['matches']])
     from app.services.annual_nineteen import finalists

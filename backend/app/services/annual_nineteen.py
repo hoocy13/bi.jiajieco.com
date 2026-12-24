@@ -11,10 +11,8 @@ def bracket19(teams=None, seed='template', actor=None):
     for i in range(9): add(f'A{i+1}', 'opening', i+1, [f'team:pending-A{i+1}-0', f'team:pending-A{i+1}-1'])
     add('P1', 'playin', 1, ['team:pending-bye', 'loser:pending'], 3)
     for i in range(5): add(f'B{i+1}', 'second', i+1, [f'team:pending-B{i+1}-0',f'team:pending-B{i+1}-1'])
-    add('C1', 'qualifier', 1, ['winner:pending1','winner:pending2'], 3)
-    for i in range(2): add(f'S{i+1}','semi',i+1,[f'finalist:{i*2}',f'finalist:{i*2+1}'],5)
-    add('F1','final',1,['winner:S1','winner:S2'],5)
-    return dict(id=uuid4().hex if actor is not None else 'template',generated=False,format='19-10-5-4',rules_version=3,draw_unit='team',seed=seed,teams=teams,matches=matches,reserves=[],bye_team_id=bye,created_by=actor,created_at=datetime.now(timezone.utc).isoformat())
+    matches.extend(five_matches())
+    return dict(id=uuid4().hex if actor is not None else 'template',generated=False,format='19-10-5-4',rules_version=3,qualification_mode='five-bye',draw_unit='team',seed=seed,teams=teams,matches=matches,reserves=[],bye_team_id=bye,created_by=actor,created_at=datetime.now(timezone.utc).isoformat())
 
 def choose_pair(t, key, team_ids):
     if t.get('draw_plan') or not t.get('generated'): raise ValueError('请先抽齐全部队伍，再填写对阵')
@@ -55,25 +53,35 @@ def choose_playin(t, team_id, actor):
     t.update(playin_opponent=team_id,playin_selected_by=actor,playin_selected_at=datetime.now(timezone.utc).isoformat())
     match['sources']=['team:'+t['bye_team_id'],'loser:'+origin['id']]
 
-def draw_qualifier(t, actor, team_ids=None):
-    if t.get('qualification_slots'): raise ValueError('四强资格赛队伍已锁定')
-    candidates=[m for m in t['matches'] if m['stage']=='second']
-    if len(candidates)!=5 or not all(m['winner'] for m in candidates): raise ValueError('请先完成10进5的五场比赛')
-    if sum(sorted([m['score_a'],m['score_b']])==[0,2] for m in candidates)>=4:
-        raise ValueError('出现4支以上2:0胜队，特殊赛制待定；系统不会自动淘汰2:0胜队')
-    if sum(sorted([m['score_a'],m['score_b']])==[1,2] for m in candidates)==4:raise ValueError('四支2:1胜队请使用随机两两配对')
-    if not team_ids or len(team_ids)!=2 or len(set(team_ids))!=2: raise ValueError('请手动选择第四名和第五名两支胜队')
-    selected=[next((m for m in candidates if m['winner']==team_id),None) for team_id in team_ids]
-    if any(m is None or sorted([m['score_a'],m['score_b']])!=[1,2] for m in selected):
-        raise ValueError('只能选择2:1胜队，2:0胜队直接晋级，不参加加赛')
-    chosen=[m['id'] for m in selected]
-    t['qualification_slots']=chosen
-    t['qualification_selection']='manual-ranking'
-    next(m for m in t['matches'] if m['id']=='C1')['sources']=['winner:'+key for key in chosen]
-    t['challenge_drawn_by']=actor
-    t['challenge_drawn_at']=datetime.now(timezone.utc).isoformat()
+def five_matches(slots=()):
+    # Slots are upstream match IDs in draw order, independent of team names.
+    a, b, c, d, e = ['winner:' + key for key in slots] if slots else ['team:pending'] * 5
+    fixtures = [
+        ('G1', 'five', a, b),
+        ('G2', 'five', c, d),
+        ('W1', 'upper', 'winner:G1', 'winner:G2'),
+        ('L1', 'lower', 'loser:G1', 'loser:G2'),
+        ('X1', 'breakout', 'winner:L1', e),
+        ('X2', 'ticket', 'winner:X1', 'loser:W1'),
+        ('F1', 'final', 'winner:W1', 'winner:X2'),
+    ]
+    return [dict(id=key, stage=stage, number=i, sources=[left, right], best_of=5,
+                 score_a=0, score_b=0, winner=None, bans=[])
+            for i, (key, stage, left, right) in enumerate(fixtures, 1)]
+
+
+def has_activity(match):
+    return any(match.get(k) for k in ('winner', 'score_a', 'score_b', 'reports', 'bans'))
+
+
+def install_five(t, slots=()):
+    early = [m for m in t['matches'] if m['stage'] in ('opening', 'playin', 'second')]
+    t.update(qualification_mode='five-bye', matches=early + five_matches(slots))
+
 
 def finalists(t):
+    if t.get('qualification_mode') == 'five-bye':
+        return []
     matches={m['id']:m for m in t['matches']}
     if not t.get('qualification_slots'): return []
     if t.get('qualification_mode')=='four-paired':
@@ -108,28 +116,34 @@ def random_playin(t, actor):
 
 def random_qualifier(t, actor):
     import secrets
-    matches=[m for m in t['matches'] if m['stage']=='second']
-    if not all(m['winner'] for m in matches):raise ValueError('请先完成10进5的五场比赛')
-    candidates=[m['winner'] for m in matches if sorted([m['score_a'],m['score_b']])==[1,2]]
-    if t.get('qualification_slots') or any(m['score_a'] or m['score_b'] or m['winner'] for m in t['matches'] if m['stage']=='qualifier'):raise ValueError('四强突围对阵已锁定')
-    if len(candidates)==4:
-        chosen=[m['id'] for m in matches if m['winner'] in candidates]
-        secrets.SystemRandom().shuffle(chosen)
-        first=next(m for m in t['matches'] if m['id']=='C1')
-        first['sources']=['winner:'+key for key in chosen[:2]]
-        second=dict(id='C2',stage='qualifier',number=2,sources=['winner:'+key for key in chosen[2:]],best_of=3,score_a=0,score_b=0,winner=None,bans=[])
-        t['matches'].insert(t['matches'].index(first)+1,second)
-        t.update(qualification_slots=chosen,qualification_mode='four-paired',qualification_selection='random',challenge_drawn_by=actor,challenge_drawn_at=datetime.now(timezone.utc).isoformat())
-        return
-    if len(candidates) not in [2,3]:raise ValueError('当前2:1胜队数量需要主办方另定突围安排；系统暂不自动抽取')
-    draw_qualifier(t,actor,secrets.SystemRandom().sample(candidates,2))
-    t['qualification_selection']='random'
+    if t.get('qualification_mode') != 'five-bye' or t.get('qualification_slots'):
+        raise ValueError('五强签位已锁定或赛制不匹配')
+    matches = [m for m in t['matches'] if m['stage'] == 'second']
+    winners = {m['winner'] for m in matches}
+    if len(matches) != 5 or len(winners) != 5 or not winners <= {team['id'] for team in t['teams']}:
+        raise ValueError('请先完成10进5，决出五支不同的胜队')
+    if any(has_activity(m) for m in t['matches'] if m['best_of'] == 5):
+        raise ValueError('五强赛已有记录')
+    slots = [m['id'] for m in matches]
+    secrets.SystemRandom().shuffle(slots)
+    install_five(t, slots)
+    t.update(qualification_slots=slots, qualification_selection='random', challenge_drawn_by=actor,
+             challenge_drawn_at=datetime.now(timezone.utc).isoformat())
 
 
 def normalize_unstarted_rules(t):
-    if t and t.get('format')=='19-10-5-4':
-        for m in t.get('matches',[]):
-            if m['stage']=='qualifier' and not (m['score_a'] or m['score_b'] or m['winner']): m['best_of']=3
+    if not t or t.get('format') != '19-10-5-4' or t.get('qualification_mode') == 'five-bye':
+        return
+    late = [m for m in t['matches'] if m['stage'] not in ('opening', 'playin', 'second')]
+    if (t.get('rules_version') == 3 and not t.get('qualification_slots') and not t.get('semi_pairing_drawn')
+            and {m['id'] for m in late} == {'C1', 'S1', 'S2', 'F1'}
+            and all(s.startswith('winner:pending') for m in late if m['id'] == 'C1' for s in m['sources'])
+            and not any(map(has_activity, late))):
+        install_five(t)
+        return
+    for m in late:
+        if m['stage'] == 'qualifier' and not has_activity(m):
+            m['best_of'] = 3
 
 
 def random_semis(t, actor):

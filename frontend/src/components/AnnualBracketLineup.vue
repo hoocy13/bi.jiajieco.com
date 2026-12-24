@@ -33,5 +33,4 @@ defineProps({ match:Object, sides:Array, score:Function })
 }
 .side-score strong,.member > span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .lineups .side-score.winner { color:#32613f }
-.member { font-size:13px; font-weight:500; line-height:20px; letter-spacing:.35px; color:#514652; font-family:"PingFang SC","Microsoft YaHei",sans-serif }
 </style>

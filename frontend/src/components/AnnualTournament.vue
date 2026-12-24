@@ -1,4 +1,5 @@
 <script setup>
+import { fiveStages, isFive, reportable, sourceId } from '../utils/annualFive'
 import { finalistTeamIds, semifinalTeamId } from '../utils/annualFinalists'
 import { computed, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
@@ -29,7 +30,8 @@ const completed = computed(() => matches.value.filter(m => m.winner).length)
 const champion = computed(() => teamMap.value[matchMap.value.F1?.winner])
 const nineteen = computed(() => tournament.value?.format === '19-10-5-4')
 const newFormat = computed(() => tournament.value?.format === '18-9-4-wildcard')
-const stages = { playin: '突围挑战赛', opening: '首轮赛', second: '四强争夺赛', qualifier: '四强突围赛', semi: '半决赛', final: '决赛' }
+const five = computed(() => isFive(tournament.value))
+const stages = computed(() => five.value ? { opening:'19进10', playin:'首轮突围', second:'10进5', ...fiveStages } : { playin: '突围挑战赛', opening: '首轮赛', second: '四强争夺赛', qualifier: '四强突围赛', semi: '半决赛', final: '决赛' })
 const columns = computed(() => {
   const opening = ids => ids.flatMap(id => (matchMap.value[id]?.sources || []).map(source => source.split(':')[1]))
   return [
@@ -77,7 +79,7 @@ const selectedBye=ref('')
 const teamsComplete=computed(()=>tournament.value?.generated && !tournament.value.draw_plan)
 const canRandomPair=computed(()=>teamsComplete.value&&!tournament.value.bye_team_id&&matches.value.filter(m=>m.stage==='opening').every(m=>m.sources.every(s=>s.startsWith('team:pending'))))
 async function randomDraw(kind){
- const labels={pairing:'随机分配19队首轮签位',playin:'随机抽取首轮1:2败队',qualifier:'随机抽取四强突围对阵'}
+ const labels={pairing:'随机分配19队首轮签位',playin:'随机抽取首轮1:2败队',qualifier:'抽取五强对阵和轮空队'}
  try{await ElMessageBox.confirm('抽取后锁定结果，不能重复抽取覆盖。',labels[kind]);if(await props.runCommand('tournament-random-'+kind,{revision:drawer.value?openedRevision.value:props.revision}))drawer.value=false}catch{}
 }
 const pairingReady=computed(()=>teamsComplete.value&&(selected.value?.stage==='opening'||matches.value.filter(m=>['opening','playin'].includes(m.stage)).every(m=>m.winner)))
@@ -150,7 +152,7 @@ function resolveSource(source) {
   if (kind === 'loser') {
     const match=matchMap.value[id]
     if(!match?.winner) return {name:'待定'}
-    return teamMap.value[match.sources.map(s=>s.split(':')[1]).find(key=>key!==match.winner)] || {name:'待定'}
+    return teamMap.value[sourceId(tournament.value, source)] || {name:'待定'}
   }
   if (kind === 'finalist') {
     return teamMap.value[semifinalTeamId(tournament.value,Number(id))] || {name:'1/4待定'}
@@ -177,7 +179,7 @@ async function saveReports(reports) {
   if (ok) drawer.value = false
   return ok
 }
-const medalMatches = computed(() => matches.value.filter(m => ['semi','final'].includes(m.stage)))
+const medalMatches = computed(() => matches.value.filter(reportable))
 function openMatch(id, initialTab = 'score') {
   if (props.publicView) return emit('match-detail', id)
   const match = matchMap.value[id]
@@ -228,7 +230,8 @@ watch(() => props.hideNames, () => { drawer.value = false; selectedTeam.value = 
     <div v-if="!publicView && view !== 'reports'" class="tournament-toolbar">
       <div class="tournament-summary"><b>{{ tournament.teams.length }}队淘汰赛</b><span>{{ tournament.generated ? `已完成 ${completed} / ${matches.length} 场` : `${tournament.teams.length*5}人上场 · ${tournament.teams.length}支队伍` }}</span><el-tag v-if="tournament.simulated_results" type="warning" size="small">模拟比分</el-tag></div>
       <div v-if="!screen" class="tournament-actions">
-        <el-button v-if="nineteen && view!=='teams'" :disabled="!canRandomPair || busy" @click="randomDraw('pairing')">随机抽取首轮签位</el-button><el-button v-if="!newFormat && !nineteen" :disabled="busy" @click="upgrade">切换新赛制</el-button>
+        <el-button v-if="five && tournament.bye_team_id && view!=='teams' && !tournament.qualification_slots?.length" type="primary" :disabled="!secondDone || busy" @click="randomDraw('qualifier')">抽取五强对阵和轮空队</el-button>
+        <el-button v-else-if="nineteen && !tournament.bye_team_id && view!=='teams'" :disabled="!canRandomPair || busy" @click="randomDraw('pairing')">随机抽取首轮签位</el-button><el-button v-if="!newFormat && !nineteen" :disabled="busy" @click="upgrade">切换新赛制</el-button>
 
         <el-button v-if="newFormat && mode === 'demo' && tournament.generated && completed < 17" :disabled="busy" @click="simulate">演示完整晋级</el-button>
       </div>
@@ -236,7 +239,7 @@ watch(() => props.hideNames, () => { drawer.value = false; selectedTeam.value = 
     <section v-if="view === 'reports' && !screen" class="medal-matches">
       <article v-for="m in medalMatches" :key="m.id">
         <header>
-          <b>{{ m.stage==='semi' ? '半决赛 · 第'+m.number+'场' : '决赛' }}</b>
+          <b>{{ five ? '第'+m.number+'场 · '+stages[m.stage] : m.stage==='semi' ? '半决赛 · 第'+m.number+'场' : '决赛' }}</b>
           <span>BO{{ m.best_of }} · {{ status(m) }}</span>
         </header>
         <div class="medal-score">
@@ -294,11 +297,11 @@ watch(() => props.hideNames, () => { drawer.value = false; selectedTeam.value = 
         <section v-if="nineteen && selected.stage==='playin' && !screen && !tournament.playin_opponent" class="opponent-choice"><h3>突围挑战赛</h3><el-button type="primary" :disabled="!openingDone || !tournament.bye_team_id || !playinCandidates.length || busy" @click="randomDraw('playin')">随机抽取挑战队伍</el-button><p class="score-hint">首轮9场结束后，为轮空队选择一支1:2败队，BO3胜者进入10进5。同分时由主办方确认。</p><el-select v-model="selectedOpponent" :disabled="!openingDone || busy" placeholder="选择1:2落败队伍"><el-option v-for="team in playinCandidates" :key="team.id" :label="team.name" :value="team.id" /></el-select><el-button type="primary" :disabled="!openingDone || !selectedOpponent || busy" @click="chooseNineteen">确认对手</el-button><p v-if="openingDone&&!playinCandidates.length" class="score-hint">没有1:2败队，特殊情况待定，请主办方另定规则。</p></section>
         <section v-if="nineteen && selected.stage==='qualifier' && !screen && !tournament.qualification_slots?.length" class="opponent-choice"><h3>四强突围赛</h3><el-button type="primary" :disabled="!secondDone || exceptional || rankedCandidates.length&lt;2 || busy" @click="randomDraw('qualifier')">{{rankedCandidates.length===4?'四队两两抽签':'抽取突围对阵'}}</el-button><p class="score-hint">2:0胜队直接晋级。2或3支候选队抽两队加赛；4支候选队随机分成两组，最后席位另行确认。</p><el-alert v-if="exceptional" title="4支以上胜队2:0获胜，特殊情况待定；不会自动淘汰2:0队伍。" type="warning" :closable="false" /><el-select v-if="rankedCandidates.length!==4" v-model="fourthTeam" :disabled="!secondDone || exceptional || busy" placeholder="第四名"><el-option v-for="team in rankedCandidates" :key="team.id" :label="team.name" :value="team.id" :disabled="team.id===fifthTeam" /></el-select><el-select v-if="rankedCandidates.length!==4" v-model="fifthTeam" :disabled="!secondDone || exceptional || busy" placeholder="第五名"><el-option v-for="team in rankedCandidates" :key="team.id" :label="team.name" :value="team.id" :disabled="team.id===fourthTeam" /></el-select><el-button v-if="rankedCandidates.length!==4" type="primary" :disabled="!secondDone || exceptional || !fourthTeam || !fifthTeam || busy" @click="chooseNineteen">确认资格赛</el-button></section>
         <section v-if="selected.stage === 'qualifier' && !nineteen && !screen && !tournament.challenge_slot" class="opponent-choice"><h3>选择资格赛对手</h3><p class="score-hint">第二轮结束后，从4支暂晋级队伍中手动选择一队。保存后锁定。</p><el-select v-model="selectedOpponent" :disabled="!canDrawChallenge || busy" placeholder="选择挑战队伍" aria-label="资格赛挑战队伍"><el-option v-for="team in challengeCandidates" :key="team.id" :label="`${team.name} 队`" :value="team.id" /></el-select><el-button type="primary" :disabled="!canDrawChallenge || !selectedOpponent || busy" @click="chooseOpponent">确认对手</el-button></section>
-        <el-tabs v-model="detailTab"><el-tab-pane label="比分与阵容" name="score" /><el-tab-pane v-if="selected.best_of === 5" label="逐局 Ban" name="ban" /><el-tab-pane v-if="!screen && ['semi','final'].includes(selected.stage)" name="report" label="逐局战报" /></el-tabs>
+        <el-tabs v-model="detailTab"><el-tab-pane label="比分与阵容" name="score" /><el-tab-pane v-if="selected.best_of === 5" label="逐局 Ban" name="ban" /><el-tab-pane v-if="!screen && reportable(selected)" name="report" label="逐局战报" /></el-tabs>
         <AnnualReportEditor v-if="detailTab==='report'" :key="selected.id + String(drawer)" :match="selected" :teams="sides" :save="saveReports" :busy="busy" />
         <template v-else-if="detailTab === 'score'">
           <div class="score-editor"><div><b>{{ sides[0]?.name }}</b><el-input-number v-model="scoreA" :min="0" :max="target" :disabled="!editable || busy" aria-label="红方胜局" /></div><span>:</span><div><b>{{ sides[1]?.name }}</b><el-input-number v-model="scoreB" :min="0" :max="target" :disabled="!editable || busy" aria-label="蓝方胜局" /></div></div>
-          <p class="score-hint">{{ target }}局获胜即晋级{{ selected.best_of === 5 ? '，本阶段可记录逐局禁用英雄' : '，本阶段全英雄、不设赛事 Ban' }}。</p>
+          <p class="score-hint">先赢 {{ target }} 局获胜{{ selected.best_of === 5 ? '，本阶段可记录逐局禁用英雄' : '，本阶段全英雄、不设赛事 Ban' }}。</p>
           <el-alert v-if="!sides.every(t => t.id)" title="上游比赛结束后自动填入晋级队伍" type="info" :closable="false" />
           <div class="detail-rosters"><section v-for="(team, side) in sides" :key="side"><h3>{{ team.name }}</h3><div v-for="p in team.players || []" :key="p.id" class="roster-line"><span>{{ p.role }}</span><b>{{ p.name }}<small v-if="isCaptain(team,p)" class="captain-badge">队长</small></b></div><p v-if="!team.players?.length" class="score-hint">{{ hideNames ? '队员姓名未公开' : '等待队伍就位' }}</p></section></div>
         </template>

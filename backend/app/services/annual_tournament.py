@@ -43,7 +43,7 @@ def participants(tournament, match):
         if kind == 'loser':
             match=matches.get(key)
             if not match or not match['winner']: return None
-            return next((source.split(':')[1] for source in match['sources'] if source.startswith('team:') and source!='team:'+match['winner']),None)
+            return next((team for team in map(resolve, match['sources']) if team and team != match['winner']), None)
         if kind == 'finalist':
             from app.services.annual_nineteen import finalists
             entries = finalists(tournament)
@@ -84,8 +84,8 @@ def validate_results(reports, sides, scores):
 def save_reports(tournament, payload, actor):
     match = next((m for m in tournament['matches'] if m['id'] == payload.get('id')), None)
     reports = payload.get('reports')
-    if not match or match['stage'] not in ('semi', 'final') or reports is None:
-        raise ValueError('请选择半决赛或决赛并提交战报')
+    if not match or match['stage'] not in ('semi', 'final', 'five', 'upper', 'lower', 'breakout', 'ticket') or reports is None:
+        raise ValueError('请选择支持战报的比赛')
     sides = participants(tournament, match)
     teams = {t['id']: t for t in tournament['teams']}
     if not all(sides) or len(set(sides)) != 2:
@@ -131,7 +131,10 @@ def update_score(tournament, key, score_a, score_b, actor, bans=None):
     if tournament.get('rules_version',0) >= 2:
         playin = next((m for m in tournament['matches'] if m['id']=='P1'), {})
         selected_loser = 'loser:'+key in playin.get('sources', [])
-        if (key in tournament.get('qualification_slots', []) or selected_loser) and (winner != match['winner'] or sorted([score_a,score_b]) != [1,2]):
+        five = tournament.get('qualification_mode') == 'five-bye'
+        if five and key in tournament.get('qualification_slots', []) and winner != match['winner']:
+            raise ValueError('五强签位已锁定，不能改变晋级队伍')
+        if ((not five and key in tournament.get('qualification_slots', [])) or selected_loser) and (winner != match['winner'] or sorted([score_a,score_b]) != [1,2]):
             raise ValueError('加赛对阵已锁定，不能把已选队伍改为不符合1:2败队或2:1胜队条件的结果')
     if winner != match['winner']:
         affected = {key}
@@ -145,8 +148,8 @@ def update_score(tournament, key, score_a, score_b, actor, bans=None):
                 if tournament['format'] == '19-10-5-4': dependencies.update(f'B{i}' for i in range(1,6))
             if dependencies & affected:
                 affected.add(child['id'])
-                if child['score_a'] or child['score_b']:
-                    raise ValueError('后续比赛已有比分，不能改变本场晋级队伍，请先清除下游比分')
+                if child['score_a'] or child['score_b'] or child.get('bans') or child.get('reports'):
+                    raise ValueError('后续比赛已有比分或记录，请先清除下游记录')
     if match.get('reports'):
         validate_results(match['reports'], sides, [score_a, score_b])
     if bans is not None:
@@ -156,14 +159,14 @@ def update_score(tournament, key, score_a, score_b, actor, bans=None):
             game['red'] = [name.strip() for name in game['red']]
             game['blue'] = [name.strip() for name in game['blue']]
             if match['best_of'] != 5 and (game['red'] or game['blue']):
-                raise ValueError('四强前不启用赛事 Ban')
+                raise ValueError('BO3 不启用赛事 Ban')
             if game['game'] in seen_games or not 1 <= game['game'] <= match['best_of']:
                 raise ValueError('Ban 的局号重复或超出赛制范围')
             seen_games.add(game['game'])
             heroes = game['red'] + game['blue']
             if any(not name.strip() or len(name) > 30 for name in heroes) or len(set(heroes)) != len(heroes):
                 raise ValueError('同一小局的禁用英雄不能留空或重复')
-        match['bans'] = copy.deepcopy(bans)
+        match['bans'] = [game for game in bans if game['red'] or game['blue']]
     match.setdefault('score_history', []).append(dict(before=[match['score_a'], match['score_b']],
                                                      after=[score_a, score_b], actor=actor,
                                                      at=datetime.now(timezone.utc).isoformat()))
@@ -230,18 +233,17 @@ def mutate_tournament(state, action, payload, actor, mode, matcher):
     if action == 'tournament-reset-qualifier':
         reason=payload.get('reason','').strip()
         if not reason:raise ValueError('请填写撤销理由')
-        if not existing or existing.get('format')!='19-10-5-4' or not existing.get('qualification_slots'):raise ValueError('当前没有四强突围抽签')
-        if any(m['score_a'] or m['score_b'] or m['winner'] for m in existing['matches'] if m['stage'] in ['qualifier','semi','final']):raise ValueError('突围赛或后续已有比分，不能撤销抽签')
+        if not existing or existing.get('format')!='19-10-5-4' or not existing.get('qualification_slots'):raise ValueError('当前没有晋级抽签')
+        from app.services.annual_nineteen import has_activity, install_five
+        if any(has_activity(m) for m in existing['matches'] if m['stage'] not in ('opening','playin','second')):
+            raise ValueError('后续比赛已有记录，不能撤销抽签')
         remember_draw(state,existing)
         record=next(r for r in state['team_draw_history'] if r['id']==existing['id'])
         record.update(reason=reason,reset_by=actor,reset_at=datetime.now(timezone.utc).isoformat())
         replacement=copy.deepcopy(existing);replacement['id']=uuid4().hex
-        replacement['matches']=[m for m in replacement['matches'] if m['id']!='C2']
-        for m in replacement['matches']:
-            if m['id']=='C1':m['sources']=['winner:pending1','winner:pending2']
-            if m['stage']=='semi':m['sources']=[f'finalist:{(m['number']-1)*2}',f'finalist:{(m['number']-1)*2+1}']
         for key in ['qualification_slots','qualification_mode','qualification_selection','challenge_drawn_by','challenge_drawn_at','semi_pairing_drawn','semi_pairing_drawn_by','semi_pairing_drawn_at']:
             replacement.pop(key,None)
+        install_five(replacement)
         state['tournament']=replacement
         return
     if action == 'tournament-reset-pairing':
@@ -411,9 +413,7 @@ def mutate_tournament(state, action, payload, actor, mode, matcher):
         choose_playin(existing, payload.get('team_id'), actor)
         return
     if action == 'tournament-challenge' and existing['format'] == '19-10-5-4':
-        from app.services.annual_nineteen import draw_qualifier
-        draw_qualifier(existing, actor, payload.get('team_ids'))
-        return
+        raise ValueError('五强须统一随机抽签')
     if action == 'tournament-challenge':
         if existing.get('challenge_slot'):
             raise ValueError('资格赛对手已锁定，不能重复选择')

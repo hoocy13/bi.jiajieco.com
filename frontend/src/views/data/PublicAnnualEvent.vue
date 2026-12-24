@@ -1,4 +1,5 @@
 <script setup>
+import { fiveStages, isFive, sourceId } from '../../utils/annualFive'
 import './annualEventTheme.css'
 import { finalistTeamIds, semifinalTeamId } from '../../utils/annualFinalists'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -137,9 +138,9 @@ const hostLotteryChoices=computed(()=>{
   {kind:'opening',label:'随机抽取首轮签位',ready:complete&&!t.bye_team_id&&opening.every(m=>m.sources.every(s=>s.startsWith('team:pending')))},
   {kind:'second',label:'抽取10进5对阵',ready:complete&&matches.filter(m=>['opening','playin'].includes(m.stage)).every(m=>m.winner)&&second.every(m=>!m.score_a&&!m.score_b&&!m.winner&&m.sources.every(s=>s.startsWith('team:pending')))},
   {kind:'playin',label:'抽取突围挑战队伍',ready:complete&&t.bye_team_id&&!t.playin_opponent&&opening.every(m=>m.winner)&&opening.some(close)},
-  {kind:'qualifier',label:'抽取四强突围对阵',ready:complete&&!t.qualification_slots?.length&&second.every(m=>m.winner)&&[2,3,4].includes(second.filter(close).length)},
+  {kind:'qualifier',label:'抽取五强对阵和轮空队',ready:complete&&!t.qualification_slots?.length&&second.length===5&&second.every(m=>m.winner)},
   {kind:'semi',label:'随机抽取四强对阵',ready:complete&&fourReady&&!t.semi_pairing_drawn&&matches.filter(m=>m.stage==='semi').every(m=>!m.score_a&&!m.score_b&&!m.winner)}
- ].filter(item=>data.value.tournament.draw_permissions?.[item.kind]??data.value.draw_enabled)
+ ].filter(item=>isFive(t) ? !['semi','playin'].includes(item.kind) : item.kind!=='qualifier').filter(item=>data.value.tournament.draw_permissions?.[item.kind]??data.value.draw_enabled)
 })
 const canResetPairing=computed(()=>{const t=data.value?.tournament;return t?.generated&&t.drawn_teams===19&&(t.bye_team_id||t.matches.some(m=>m.stage==='opening'&&m.sources.some(s=>!s.startsWith('team:pending'))))&&!t.matches.some(m=>m.score_a||m.score_b||m.winner)&&(t.draw_permissions?.opening??data.value.draw_enabled)})
 async function resetPairing(){
@@ -209,6 +210,14 @@ const currentMatch = computed(() => {
     || matches.find(m => !m.winner && ready(m))
     || matches.find(m => !m.winner)
     || matches.at(-1)
+})
+// Keep the last completed round visible until the draw supplies new opponents.
+const lineupStage = computed(() => {
+  const t = data.value?.tournament
+  if (isFive(t) && !t.qualification_slots?.length && t.matches.some(m=>m.stage==='second' && m.winner)) {
+    return 'second'
+  }
+  return currentMatch.value?.stage
 })
 let pendingMatchFocus = null
 function focusCurrentMatch() {
@@ -285,8 +294,8 @@ function sourceName(source) {
   if (kind === 'challenger') return teams.value[match(t.challenge_slot)?.winner]?.name || '挑战队伍待选择'
   if (kind === 'loser') {
     const origin=match(id)
-    if(!origin?.winner) return '1:2败队待填写'
-    return teams.value[origin.sources.map(s=>s.split(':')[1]).find(key=>key!==origin.winner)]?.name || '待定'
+    if(!origin?.winner) return id==='pending'?'1:2败队待填写':'待定'
+    return teams.value[sourceId(t,source)]?.name || '待定'
   }
   if (kind === 'finalist') {
     return teams.value[semifinalTeamId(t,Number(id))]?.name || '1/4待定'
@@ -318,7 +327,8 @@ const spotlight = computed(() => {
   return { match:m, teams:sidesOf(m), schedule:annualOpeningSchedule(m),
     title:m.winner ? '冠军赛果' : m.score_a || m.score_b ? '正在比赛' : '下一场' }
 })
-const labels = { playin: '突围挑战赛', opening: '首轮赛', second: '10进5', qualifier: '四强突围赛', semi: '半决赛', final: '决赛' }
+const five = computed(() => isFive(data.value?.tournament))
+const labels = computed(() => five.value ? { opening:'19进10', playin:'首轮突围', second:'10进5', ...fiveStages } : { playin: '突围挑战赛', opening: '首轮赛', second: '10进5', qualifier: '四强突围赛', semi: '半决赛', final: '决赛' })
 async function load() {
   if (drawing.value || pairingBusy.value) return
   controller?.abort()
@@ -391,7 +401,7 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
         </span>
         <span class="spot-link">比赛详情 →</span>
       </button>
-      <AnnualTournament :active-stage="currentMatch?.stage" @match-detail="detailId=$event" v-if="tab !== 'matches' && tab !== 'draw' && tab !== 'lottery'" :tournament="data.tournament" :view="tab" :screen="true" public-view :hide-names="!data.show_names" />
+      <AnnualTournament :active-stage="lineupStage" @match-detail="detailId=$event" v-if="tab !== 'matches' && tab !== 'draw' && tab !== 'lottery'" :tournament="data.tournament" :view="tab" :screen="true" public-view :hide-names="!data.show_names" />
       <section v-else-if="tab === 'matches'" class="match-list">
         <article v-for="m in filteredMatches" :key="m.id" :data-match-id="m.id" :class="{'current-match':m.id===currentMatch?.id, scored:m.score_a || m.score_b}">
           <header><b>{{ labels[m.stage] }}</b><span>BO{{ m.best_of }} · {{ m.winner ? '已结束' : m.score_a || m.score_b ? '进行中' : ready(m) ? '待开赛' : '待晋级' }}</span></header>
@@ -417,13 +427,41 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
     <el-dialog v-model="rulesVisible" title="赛事规则" width="min(700px, 94vw)" class="annual-rules-dialog">
       <div class="rules-copy">
         <template v-if="data.tournament.team_count === 19">
-          <div class="rules-flow" aria-label="晋级流程">19队抽签 → 10强 → 5支胜队 → 四强 → 🏆 决赛</div>
+          <div class="rules-flow" aria-label="晋级流程">19队 → 10强 → 五强 → {{ five ? '胜败分组 → 突围晋级' : '四强' }} → 总决赛</div>
           <section><h3>参赛与组队</h3><p>95名选手组成19支战队，每队5人。同一轮每人仅进入一支队伍。</p><p>优先让每队安排填写过打野意向的选手，再尽量按第一至第五意向分配其他位置；未填写位置的选手随机安排，必要时少量协调补位。历史最高段位仅供参考，不直接代表个人位置实力。</p></section>
           <section><h3>首轮：19进10 · BO3</h3><p>19支队伍随机抽取签位，18队进行9场比赛，9支胜队晋级，另1队轮空。</p><p><b>突围挑战赛 · BO3</b>从首轮以1:2落败的队伍中随机抽取1队，与轮空队比赛，胜者获得第10个晋级名额。没有符合条件的败队时，由主办方另定安排。</p><div class="rules-example">轮空队与抽中的1:2败队 → BO3 → 胜者进10强</div></section>
+          <template v-if="five">
+            <section>
+              <h3>10进5 · BO3</h3>
+              <p>10 支队伍抽签配对，胜者晋级五强。无论比分是 2 比 0 还是 2 比 1，五支胜队都参加同一次五强抽签。</p>
+            </section>
+            <section>
+              <h3>五强晋级赛 · BO5 · Ban 英雄</h3>
+              <p>三轮共 6 场，决出两个总决赛席位。轮空不计胜场，每支队伍至少要赢两场才能进入总决赛。</p>
+              <h4>第一轮 · 五强抽签，两场同时进行</h4>
+              <p>随机抽出两组对阵和一支轮空队。两组胜队进入胜者组，败队进入败者组。轮空队在第三轮出场。</p>
+              <h4>第二轮 · 胜败分组，两场同时进行</h4>
+              <ul>
+                <li><strong>胜者组</strong>的两队交手，胜者拿到第一个总决赛席位，败者进入决赛资格赛。</li>
+                <li><strong>败者组</strong>的两队交手，胜者进入突围挑战赛，败者淘汰。</li>
+              </ul>
+              <h4>第三轮 · 突围晋级，两场依次进行</h4>
+              <ol>
+                <li><strong>突围挑战赛</strong>由败者组胜队对阵轮空队，胜者进入决赛资格赛，败者淘汰。</li>
+                <li><strong>决赛资格赛</strong>由突围挑战赛胜队对阵胜者组败队，胜者拿到第二个总决赛席位，败者淘汰。</li>
+              </ol>
+            </section>
+            <section>
+              <h3>总决赛 · BO5 · Ban 英雄</h3>
+              <p>胜者组胜队与决赛资格赛胜队交手，先赢 3 局的队伍夺冠。</p>
+            </section>
+          </template>
+          <template v-else>
           <section><h3>10进5与四强突围赛 · BO3</h3><p>晋级的10支队伍通过抽签确定对阵，进行5场BO3比赛，产生5支胜队。以2:0获胜的队伍直接晋级四强，不参加突围加赛。</p><p>四强突围赛属于10进5阶段：从2:1胜队中随机安排加赛，决出正式四强。</p><ul><li>2支2:1胜队：两队对决，胜者晋级。</li><li>3支2:1胜队：随机抽取两队对决，败者淘汰，其余胜队晋级。</li><li>4支2:1胜队：随机两两对决。两场结束后仅产生3支晋级队伍，最后一个四强名额的补齐方式待主办方赛前确认。</li><li>不足2支或5队均为2:1胜队：特殊规则由主办方另行公布。</li></ul><div class="rules-example">2:0获胜队伍直接晋级；2:1获胜队伍进入突围候选范围。</div></section>
           <section><h3>半决赛与决赛 · BO5</h3><p>正式四强通过抽签确定半决赛对阵，两两进行BO5比赛。两支胜队进入决赛，以BO5决出冠军。</p></section>
+          </template>
           <section><h3>英雄、Ban与账号规则</h3><p>所有BO3均不Ban英雄；所有BO5均设Ban英雄环节，具体数量与操作方式由主办方赛前统一公布。BO3为三局两胜，BO5为五局三胜。</p><p>如认为自己的账号等级较低，可以借用其他账号参赛，但必须由报名选手本人操作，禁止代打或临时换人。</p></section>
-          <section><h3>四强阶段数据记录</h3><p>从半决赛开始，每小局保留结算截图，记录选手、英雄、击杀、死亡、助攻、英雄伤害、承受伤害、经济及参团率等，以游戏结算页面可获取的数据为准，用于赛后复盘和数据分析，不影响当场胜负判定。</p></section>
+          <section><h3>逐局战报</h3><p>从{{ five ? '五强赛' : '半决赛' }}开始，每小局保留结算截图，记录选手、英雄、击杀、死亡、助攻、英雄伤害、承受伤害、经济及参团率等，以游戏结算页面可获取的数据为准，用于赛后复盘和数据分析，不影响当场胜负判定。</p></section>
         </template>
         <template v-else><section><h3>首轮与四强争夺赛</h3><p>18队两两对战，9场BO3决出9支胜队；8支胜队进行4场BO3，另1队进入待定席位。</p></section><section><h3>四强资格赛</h3><p>管理员为待定队选择暂晋级对手，BO5胜者晋级，其余3队直接晋级。</p></section><section><h3>半决赛与决赛</h3><p>均为BO5，先赢3局晋级。所有BO3不Ban英雄，所有BO5设Ban英雄环节。</p></section></template>
         <p class="rules-ownership">本赛事规则最终解释权归主办方所有。</p>
@@ -518,6 +556,8 @@ onUnmounted(() => { stopNameTimers(); clearTimeout(revealTimer); window.removeEv
 .rules-copy h3{margin:0 0 10px;color:var(--el-text-color-primary);font-size:16px;line-height:1.6}
 .rules-copy section p{margin:0 0 10px}.rules-copy section p:last-child{margin-bottom:0}
 .rules-copy ul{padding-left:22px;margin:10px 0;line-height:1.9}.rules-copy li+li{margin-top:7px}
+.rules-copy h4 { margin:16px 0 6px; color:var(--event-control-text); font-size:14px }
+.rules-copy ol { padding-left:20px; margin:6px 0; list-style:decimal }
 .rules-flow,.rules-example{border:1px solid var(--event-control-border);background:var(--event-board);border-radius:8px;padding:12px 14px;line-height:1.9;font-size:13px}
 .rules-copy .rules-ownership{margin:18px 0 0;font-size:12px;text-align:center;color:var(--el-text-color-secondary)}
 </style>

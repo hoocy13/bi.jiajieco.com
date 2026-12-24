@@ -57,42 +57,67 @@ class NineteenTests(unittest.TestCase):
         self.assertEqual(len(ids),10);self.assertEqual(set(ids),expected)
         with self.assertRaises(ValueError):self.command('tournament-random-second')
 
-    def test_four_close_winners_pair_and_wait_for_last_seat(self):
-        from app.services.annual_nineteen import finalists
-        self.command('tournament-generate');self.command('tournament-random-pairing')
-        for i in range(1,10):self.command('tournament-score',dict(id=f'A{i}',score_a=2,score_b=1))
-        self.command('tournament-random-playin');self.command('tournament-score',dict(id='P1',score_a=2,score_b=0))
+    def test_five_draw_and_reset(self):
+        self.command('tournament-generate')
+        self.command('tournament-random-pairing')
+        for i in range(1, 10):
+            self.command('tournament-score', dict(id=f'A{i}', score_a=2, score_b=1))
+        self.command('tournament-random-playin')
+        self.command('tournament-score', dict(id='P1', score_a=2, score_b=0))
         self.command('tournament-random-second')
-        for i in range(1,6):self.command('tournament-score',dict(id=f'B{i}',score_a=2,score_b=0 if i==1 else 1))
-        protected=next(m['winner'] for m in self.state['tournament']['matches'] if m['id']=='B1')
-        with self.assertRaises(ValueError):self.command('tournament-challenge',{'team_ids':[m['winner'] for m in self.state['tournament']['matches'] if m['id'] in ['B2','B3']]})
+        with self.assertRaises(ValueError):
+            self.command('tournament-random-qualifier')
+        for i in range(1, 6):
+            self.command('tournament-score', dict(id=f'B{i}', score_a=2, score_b=0))
+        early = self.state['tournament']['matches'][:15]
         self.command('tournament-random-qualifier')
-        t=self.state['tournament'];q=[m for m in t['matches'] if m['stage']=='qualifier']
-        self.assertEqual(len(q),2);self.assertTrue(all(m['best_of']==3 for m in q))
-        self.assertEqual({source for m in q for source in m['sources']},{f'winner:B{i}' for i in range(2,6)})
-        with self.assertRaises(ValueError):self.command('tournament-random-qualifier')
-        from copy import deepcopy
-        before=deepcopy(self.state['tournament'])
-        with self.assertRaises(ValueError):self.command('tournament-reset-qualifier',{'reason':' '})
-        self.command('tournament-reset-qualifier',{'reason':'测试撤销'})
-        reset=self.state['tournament']
-        self.assertNotEqual(reset['id'],before['id'])
-        self.assertEqual([m for m in reset['matches'] if m['stage'] in ['opening','playin','second']],[m for m in before['matches'] if m['stage'] in ['opening','playin','second']])
-        self.assertEqual(reset['teams'],before['teams'])
-        self.assertNotIn('qualification_slots',reset)
-        self.assertFalse(any(m['id']=='C2' for m in reset['matches']))
-        self.assertTrue(any(r['id']==before['id'] and r['reason']=='测试撤销' for r in self.state['team_draw_history']))
+        with self.assertRaises(ValueError):
+            self.command('tournament-random-qualifier')
+        with self.assertRaises(ValueError):
+            self.command('tournament-score', dict(id='B1', score_a=0, score_b=2))
+        self.command('tournament-reset-qualifier', {'reason':'测试撤销'})
+        self.assertEqual(self.state['tournament']['matches'][:15], early)
+        self.assertNotIn('qualification_slots', self.state['tournament'])
         self.command('tournament-random-qualifier')
-        with self.assertRaises(ValueError):self.command('tournament-score',dict(id='B1',score_a=2,score_b=1))
-        for key in ['C1','C2']:self.command('tournament-score',dict(id=key,score_a=2,score_b=1))
-        with self.assertRaises(ValueError):self.command('tournament-reset-qualifier',{'reason':'不允许撤销已计分抽签'})
-        entries=finalists(self.state['tournament'])
-        self.assertEqual(entries[0],protected);self.assertEqual(len({x for x in entries if x}),3);self.assertIsNone(entries[-1])
-        with self.assertRaises(ValueError):self.command('tournament-random-semi')
-        with self.assertRaises(ValueError):self.command('tournament-score',dict(id='S1',score_a=1,score_b=0))
-        self.command('tournament-public',dict(enabled=True,show_names=False))
-        public=service.public_state(self.state['public_view']['token'])['tournament']
-        self.assertEqual(public['qualification_mode'],'four-paired');self.assertEqual(public['finalist_team_ids'],entries)
+        self.command('tournament-score', dict(id='G1',score_a=2,score_b=1))
+        with self.assertRaises(ValueError):
+            self.command('tournament-score', dict(id='W1',score_a=3,score_b=0))
+        with self.assertRaises(ValueError):
+            self.command('tournament-reset-qualifier', {'reason':'已开赛'})
+
+    def test_all_five_outcomes(self):
+        from itertools import product
+        from collections import Counter
+        from app.services.annual_nineteen import random_qualifier
+        from app.services.annual_tournament import update_score
+        counts = Counter()
+        for bits in product(range(2), repeat=6):
+            t = bracket(team_count=19)
+            for i,m in enumerate(t['matches'][10:15]):
+                m.update(winner=t['teams'][i]['id'], score_a=2, score_b=1)
+            random_qualifier(t, 1)
+            games = t['matches'][15:]
+            self.assertEqual([m['best_of'] for m in games], [5]*7)
+            slots = [t['matches'][9+int(key[1:])]['winner'] for key in t['qualification_slots']]
+            a,b,c,d,e = slots
+            wins = Counter()
+            for m,bit in zip(games,bits):
+                sides = participants(t,m)
+                self.assertEqual(len(set(sides)),2)
+                update_score(t,m['id'],3*bit,3*(1-bit),1)
+                wins[m['winner']] += 1
+            g,h,w,l,x,y,f = games
+            self.assertEqual(participants(t,g),[a,b])
+            self.assertEqual(participants(t,h),[c,d])
+            self.assertEqual(participants(t,w),[g['winner'],h['winner']])
+            self.assertEqual(set(participants(t,l)),{a,b,c,d}-{g['winner'],h['winner']})
+            self.assertEqual(participants(t,x),[l['winner'],e])
+            self.assertEqual(set(participants(t,y)),{x['winner'],g['winner'],h['winner']}-{w['winner']})
+            self.assertEqual(participants(t,f),[w['winner'],y['winner']])
+            for team in participants(t,f):
+                self.assertGreaterEqual(wins[team],2)
+                counts[slots.index(team)] += 1
+        self.assertEqual([counts[i] for i in range(5)],[28,28,28,28,16])
 
     def test_incremental_95_and_full_bracket(self):
         self.command('tournament-public',{'enabled':True,'draw_enabled':True,'show_names':True})
@@ -103,7 +128,7 @@ class NineteenTests(unittest.TestCase):
             public=service.public_state(token)['tournament']
             self.assertNotIn('draw_plan',public)
             self.assertFalse(any('highest_rank' in p for t in public['teams'] for p in t['players']))
-        t=self.state['tournament'];self.assertEqual(len(t['teams']),19);self.assertEqual(len(t['matches']),19)
+        t=self.state['tournament'];self.assertEqual(len(t['teams']),19);self.assertEqual(len(t['matches']),22)
         self.assertEqual(len(t['last_draw_team_ids']),1)
         for team in t['teams']:self.assertEqual({p['role'] for p in team['players']},set(service.ROLES))
         with self.assertRaises(ValueError):self.command('tournament-public-draw',{'token':token})
@@ -128,24 +153,16 @@ class NineteenTests(unittest.TestCase):
         for i in range(1,6):self.command('tournament-score',dict(id=f'B{i}',score_a=2,score_b=0 if i<=3 else 1))
         chosen=[m['winner'] for m in self.state['tournament']['matches'] if m['id'] in ['B4','B5']]
         with self.assertRaises(ValueError):self.command('tournament-challenge')
-        self.command('tournament-challenge',{'team_ids':chosen});self.assertEqual(len(set(self.state['tournament']['qualification_slots'])),2)
+        self.command('tournament-random-qualifier')
         with self.assertRaises(ValueError):self.command('tournament-challenge',{'team_ids':chosen})
-        with self.assertRaises(ValueError):self.command('tournament-score',dict(id='B4',score_a=2,score_b=0))
-        for key in ['C1','S1','S2','F1']:self.command('tournament-score',dict(id=key,score_a=2 if key=='C1' else 3,score_b=0))
-        self.assertEqual(sum(bool(m['winner']) for m in self.state['tournament']['matches']),19)
-        with self.assertRaises(ValueError):self.command('tournament-score',dict(id='B1',score_a=0,score_b=2))
-    def test_sweep_winners_protected_and_special_cases_pause(self):
-        from app.services.annual_nineteen import draw_qualifier,choose_playin
-        from copy import deepcopy
+        for key in ['G1','G2','W1','L1','X1','X2','F1']:
+            self.command('tournament-score',dict(id=key,score_a=3,score_b=0))
+        self.assertEqual(sum(bool(m['winner']) for m in self.state['tournament']['matches']),22)
+        with self.assertRaises(ValueError):self.command('tournament-score',dict(id='G1',score_a=0,score_b=3))
+
+    def test_no_playin_when_all_sweeps(self):
+        from app.services.annual_nineteen import choose_playin
         t=bracket(team_count=19)
-        for match in t['matches']:
-            if match['stage']=='second':match.update(winner='team-'+match['id'],score_a=2,score_b=0 if match['id'] in ['B1','B2','B3'] else 1)
-        with self.assertRaises(ValueError):draw_qualifier(t,1,['team-B1','team-B4'])
-        with self.assertRaises(ValueError):draw_qualifier(t,1,['team-B4','team-B4'])
-        special=deepcopy(t)
-        next(m for m in special['matches'] if m['id']=='B4')['score_b']=0
-        with self.assertRaisesRegex(ValueError,'特殊'):draw_qualifier(special,1,['team-B4','team-B5'])
-        self.assertNotIn('qualification_slots',special)
         for match in t['matches']:
             if match['stage']=='opening':match.update(winner=match['sources'][0].split(':')[1],score_a=2,score_b=0)
         with self.assertRaises(ValueError):choose_playin(t,t['matches'][0]['sources'][1].split(':')[1],1)
@@ -184,7 +201,7 @@ class NineteenTests(unittest.TestCase):
         for i in range(5):self.command('tournament-pair',dict(id=f'B{i+1}',team_ids=winners[i*2:i*2+2]))
         for i in range(1,6):self.command('tournament-score',dict(id=f'B{i}',score_a=2,score_b=0 if i<=3 else 1))
         self.command('tournament-random-qualifier')
-        self.assertEqual(set(self.state['tournament']['qualification_slots']),{'B4','B5'})
+        self.assertEqual(set(self.state['tournament']['qualification_slots']),{'B1','B2','B3','B4','B5'})
         self.assertEqual(self.state['tournament']['qualification_selection'],'random')
         with self.assertRaises(ValueError):self.command('tournament-random-qualifier')
 
@@ -206,33 +223,23 @@ class NineteenTests(unittest.TestCase):
         self.assertNotIn('same_team_names',json.dumps(public))
         self.assertNotIn('tournament_settings',public)
 
-    def test_unstarted_qualifier_is_bo3_and_scored_rules_preserved(self):
-        from app.services.annual_nineteen import normalize_unstarted_rules,random_qualifier
-        t=bracket(team_count=19)
-        qualifier=next(m for m in t['matches'] if m['stage']=='qualifier')
-        self.assertEqual(qualifier['best_of'],3)
-        qualifier['best_of']=5
+    def test_migrate_only_undrawn_tail(self):
+        from app.services.annual_nineteen import normalize_unstarted_rules
+        from copy import deepcopy
+        t = bracket(team_count=19)
+        del t['qualification_mode']
+        t['matches'][15:] = [dict(id=k,stage=stage,sources=['winner:pending1','winner:pending2'],best_of=3)
+                             for k, stage in zip(['C1','S1','S2','F1'], ['qualifier','semi','semi','final'])]
+        early = deepcopy(t['matches'][:15])
+        for locked in [dict(qualification_slots=['B1','B2']),dict(semi_pairing_drawn=True)]:
+            old = deepcopy(t)
+            old.update(locked)
+            normalize_unstarted_rules(old)
+            self.assertEqual(len(old['matches']),19)
         normalize_unstarted_rules(t)
-        self.assertEqual(qualifier['best_of'],3)
-        qualifier.update(best_of=5,score_a=1)
         normalize_unstarted_rules(t)
-        self.assertEqual(qualifier['best_of'],5)
-        for m in t['matches']:
-            if m['stage']=='second':m.update(winner=m['id'],score_a=2,score_b=0 if m['id']=='B1' else 1)
-        with self.assertRaises(ValueError):random_qualifier(t,1)
-
-    def test_random_semis_require_four_teams_and_lock_result(self):
-        from app.services.annual_nineteen import random_semis
-        t=bracket(team_count=19)
-        with self.assertRaises(ValueError):random_semis(t,1)
-        t['qualification_slots']=['B4','B5']
-        for m in t['matches']:
-            if m['stage']=='second' or m['id']=='C1':m['winner']='winner-'+m['id']
-        random_semis(t,1)
-        slots=[s for m in t['matches'] if m['stage']=='semi' for s in m['sources']]
-        self.assertEqual(set(slots),{f'finalist:{i}' for i in range(4)})
-        self.assertTrue(t['semi_pairing_drawn'])
-        with self.assertRaises(ValueError):random_semis(t,1)
+        self.assertEqual(t['matches'][:15],early)
+        self.assertEqual(len(t['matches']),22)
 
     def test_reset_pairing_preserves_teams_and_history(self):
         from copy import deepcopy

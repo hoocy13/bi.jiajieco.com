@@ -1,4 +1,5 @@
 <script setup>
+import { reportable } from '../utils/annualFive'
 import { computed, ref } from 'vue'
 import { annualOpeningSchedule } from '../utils/annualOpeningSchedule'
 
@@ -72,7 +73,7 @@ const ready = computed(() => props.teams.every(Boolean))
         <small>{{ line.role }}</small>
         <span :class="resultClass(1)">{{ line.players[1]?.name || '待定' }}<em class="captain-tag" v-if="line.players[1]?.is_captain">队长</em></span>
       </div>
-      <p v-if="showNames && ['semi','final'].includes(match.stage) && !reports.length">战报待发布 · 赛后可逐局查看 MVP、输出和承伤</p>
+      <p v-if="showNames && reportable(match) && !reports.length">战报待发布 · 赛后可逐局查看 MVP、输出和承伤</p>
     </template>
     <details v-if="bans.length"><summary>逐局禁用英雄</summary><p v-for="b in bans" :key="b.game">第 {{ b.game }} 局 · 红方 {{ b.red.join('、') || '无' }} ／ 蓝方 {{ b.blue.join('、') || '无' }}</p></details>
   </section>
