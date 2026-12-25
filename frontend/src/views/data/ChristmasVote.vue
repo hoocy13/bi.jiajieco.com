@@ -51,7 +51,7 @@ const order = computed(() => {
   orders.set(key, ids)
   return ids
 })
-const photo = (n, size=900) => '/api/v1/christmas/photos/'+keys[group.value]+'/'+n+'/'+size
+const photo = (n, size=480) => '/api/v1/christmas/photos/'+keys[group.value]+'/'+n+'/'+size
 function step(delta) {
   preview.value = order.value[(order.value.indexOf(preview.value) + delta + count.value) % count.value]
 }
@@ -196,7 +196,7 @@ async function submit(){
     </footer>
     <ElDialog :model-value="!!preview" width="min(94vw,1200px)" align-center title="作品预览" @close="preview=0">
       <div v-if="preview">
-        <ChristmasPreview :key="preview" :src="photo(preview,0)" :thumbnail="photo(preview)" :fallback="photo(preview,1800)" :alt="title(preview)" @step="step"/>
+        <ChristmasPreview :key="preview" :src="photo(preview,1800)" :thumbnail="photo(preview)" :original="photo(preview,0)" :alt="title(preview)" @step="step"/>
         <div class="line viewer"><button @click="step(-1)">上一张</button><span class="author">{{title(preview)}}</span><button @click="step(1)">下一张</button></div>
         <button v-if="!locked" :disabled="own(preview)" class="primary" @click="choices[group]=preview;preview=0">{{own(preview)?"本人作品，不可投票":"选择这张"}}</button>
       </div>

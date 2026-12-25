@@ -1,10 +1,11 @@
 <script setup>
 import { computed, ref } from 'vue'
 
-const props = defineProps({ src: String, thumbnail: String, fallback: String, alt: String })
+const props = defineProps({ src: String, thumbnail: String, original: String, alt: String })
 const emit = defineEmits(['step'])
 const viewport = ref(null)
-const image = ref(props.src)
+const requestOriginal = ref(false)
+const originalReady = ref(false)
 const loaded = ref(false)
 const aspect = ref(1)
 const scale = ref(1), x = ref(0), y = ref(0)
@@ -31,6 +32,7 @@ function snapshot(p) {
 function apply(from, to, amount) {
   const box = viewport.value.getBoundingClientRect()
   scale.value = Math.min(5, Math.max(1,amount))
+  if (scale.value > 1) requestOriginal.value = true
   const ratio = scale.value/from.scale
   const dx = from.x-box.left-box.width/2
   const dy = from.y-box.top-box.height/2
@@ -85,8 +87,10 @@ function cancel() {
       @wheel.prevent="wheel" @pointerdown="down" @pointermove="drag" @pointerup="cancel" @dblclick.prevent="zoom(scale===1 ? 2 : 1,$event)" @pointercancel="cancel"
       @touchstart="start" @touchmove.prevent="move" @touchend="end" @touchcancel="cancel">
       <img v-if="!loaded" :src="thumbnail" alt="" draggable="false" :style="{transform}" @load="measure">
-      <img class="large" :src="image" :alt="alt" draggable="false" :style="{transform, opacity:loaded?1:0}"
-        @load="measure($event); loaded=true" @error="image=fallback">
+      <img class="large" :src="src" :alt="alt" draggable="false" :style="{transform, opacity:loaded?1:0}"
+        @load="measure($event); loaded=true">
+      <img v-if="requestOriginal" :src="original" class="original" alt="" draggable="false"
+        :style="{transform, opacity:originalReady?1:0}" @load="measure($event); originalReady=true">
     </div>
     <div class="controls" :class="{active:scale>1}">
       <button aria-label="缩小" :disabled="scale<=1" @click="zoom(scale/1.25)">−</button>
