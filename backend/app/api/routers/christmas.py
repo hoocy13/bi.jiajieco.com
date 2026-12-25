@@ -19,8 +19,9 @@ DEADLINE = int(datetime.fromisoformat("2026-12-28T00:00:00+08:00").timestamp())
 
 
 def photo_path(category, photo, size):
-    if category not in GROUPS or not 1 <= photo <= GROUPS[category][1] or size not in (480, 1800):
+    if category not in GROUPS or not 1 <= photo <= GROUPS[category][1] or size not in (0, 480, 900, 1800):
         raise HTTPException(404, "作品不存在")
+    # Size 0 preserves source dimensions without camera metadata.
     path = DATA / "photos" / f"{GROUPS[category][0]}{photo:02d}-{size}.jpg"
     if not path.is_file():
         raise HTTPException(404, "作品不存在")
