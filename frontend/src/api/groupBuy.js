@@ -52,3 +52,17 @@ export const getInboundProgress = (id, params = {}) => request('get', `${inbound
 export const getInboundHistory = id => request('get', `${inbound}/history/${id}`)
 export const getInboundComparison = (id, params = {}) => request('get', `${inbound}/comparison/${id}`, { params })
 export const importInboundSuppliers = data => request('post', `${inbound}/suppliers/import`, { data })
+
+export function previewJd(file) {
+  const data = new FormData()
+  data.append('file', file)
+  return request('post', '/group-buy/jd/preview', { data })
+}
+export const latestJd = () => request('get', '/group-buy/jd/latest')
+
+export const jdReceipts = params => request('get', '/group-buy/jd/receipts', { params })
+export const linkJd = (id, data) => request('post', '/group-buy/jd/receipts/' + id, { data })
+
+export const onlineOrders = () => request('get', '/group-buy/online/orders')
+export const saveJdMapping = (id,data) => request('post','/group-buy/jd/mappings/'+id,{data})
+export const excludeJd = (id,data,restore) => request('post','/group-buy/jd/exclusions/'+id+'?restore='+restore,{data})

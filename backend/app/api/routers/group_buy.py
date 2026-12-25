@@ -6,10 +6,11 @@ from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.api.routers import jd_receipts
 from app.api.deps import require_permission
 from app.db.session import get_db
 from app.db.ods import get_ods_db
-from app.models.group_buy import GroupBuyBatch, GroupBuyChange
+from app.models.group_buy import GroupBuyBatch, GroupBuyChange, JdOrderSheet
 from app.schemas.common import ok
 from app.schemas.group_buy import BRANDS, AddColumn, AddQuota, CreateBatch, ProductInput, RenameBatch, RenameLabel, RevisionInput, SaveCells
 from app.services import group_buy as service
@@ -17,7 +18,24 @@ from app.services.group_buy_inbound import guard_order_structure, progress as in
 
 
 router = APIRouter(prefix="/group-buy", tags=["group-buy"])
+router.include_router(jd_receipts.router)
 manage = require_permission("group_buy.manage")
+
+
+@router.get("/jd/latest")
+def latest_jd(db: Session = Depends(get_db), user=Depends(manage)):
+    sheet = db.query(JdOrderSheet).order_by(JdOrderSheet.id.desc()).first()
+    return ok({"id": sheet.id, "filename": sheet.filename, "plans": sheet.plans} if sheet else None)
+
+
+@router.post("/jd/preview")
+def preview_jd(file: UploadFile = File(...), user=Depends(manage)):
+    from app.services.jd_procurement import read_plans
+
+    try:
+        return ok(read_plans(file.file))
+    except ValueError as exc:
+        service.fail(str(exc))
 
 
 @router.get("/catalog")

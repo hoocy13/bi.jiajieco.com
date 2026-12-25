@@ -59,8 +59,10 @@ const menuGroups = computed(() => [
     label: '团购管理',
     icon: 'ShoppingBag',
     children: [
-      { path: '/group-buy', label: '团购订单与分配', permission: 'group_buy.manage' },
-      { path: '/group-buy/inbound', label: '采购入库关联', permission: 'group_buy.manage' },
+      { path: '/group-buy/online', label: '线上 · 采购订单', permission: 'group_buy.manage' },
+      { path: '/group-buy/online/inbound', label: '线上 · 采购入库关联', permission: 'group_buy.manage' },
+      { path: '/group-buy', label: '线下 · 团购订单与分配', permission: 'group_buy.manage' },
+      { path: '/group-buy/inbound', label: '线下 · 采购入库关联', permission: 'group_buy.manage' },
     ],
   },
   {

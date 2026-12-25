@@ -32,3 +32,43 @@ class GroupBuyChange(Base):
     changes: Mapped[dict] = mapped_column(JSON)
     operator: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+class JdOrderSheet(Base):
+    __tablename__ = "jd_order_sheets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    checksum: Mapped[str] = mapped_column(String(64), unique=True)
+    plans: Mapped[list] = mapped_column(JSON)
+    imported_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
+class JdReceiptLink(Base):
+    __tablename__ = "jd_receipt_links"
+
+    doc_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    rec_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sheet_id: Mapped[int] = mapped_column(ForeignKey("jd_order_sheets.id"))
+    item_key: Mapped[str] = mapped_column(String(255))
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    operator: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+class JdProductMapping(Base):
+    __tablename__ = "jd_product_mappings"
+    supplier: Mapped[str] = mapped_column(String(180), primary_key=True)
+    code: Mapped[str] = mapped_column(String(100), primary_key=True)
+    barcode: Mapped[str] = mapped_column(String(100), primary_key=True)
+    item_key: Mapped[str] = mapped_column(String(255))
+    item_name: Mapped[str] = mapped_column(String(255))
+    operator: Mapped[str] = mapped_column(String(100))
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
+class JdReceiptExclusion(Base):
+    __tablename__ = "jd_receipt_exclusions"
+    sheet_id: Mapped[int] = mapped_column(ForeignKey("jd_order_sheets.id"), primary_key=True)
+    doc_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    rec_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    operator: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
