@@ -51,7 +51,10 @@ const order = computed(() => {
   orders.set(key, ids)
   return ids
 })
-const photo = (n, size=480) => '/api/v1/christmas/photos/'+keys[group.value]+'/'+n+'/'+size
+const photo = (n, size=480) => {
+  const version = code(n) === 'P21' ? '?v=2' : ''
+  return '/api/v1/christmas/photos/'+keys[group.value]+'/'+n+'/'+size+version
+}
 function step(delta) {
   preview.value = order.value[(order.value.indexOf(preview.value) + delta + count.value) % count.value]
 }

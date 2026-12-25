@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/christmas", tags=["圣诞投票"])
 DATA = Path(__file__).resolve().parents[3] / "data" / "christmas"
-GROUPS = {"personal": ("P", 22), "team": ("G", 19), "cross": ("C", 19)}
+GROUPS = {"personal": ("P", 23), "team": ("G", 20), "cross": ("C", 20)}
 DEADLINE = int(datetime.fromisoformat("2026-12-28T00:00:00+08:00").timestamp())
 
 
@@ -40,7 +40,7 @@ class Identity(BaseModel):
 
 class Vote(BaseModel):
     category: Literal["personal", "team", "cross"]
-    photo: int = Field(ge=1, le=22, strict=True)
+    photo: int = Field(ge=1, le=23, strict=True)
 
 
 def connect():

@@ -18,6 +18,10 @@ const filtered = computed(() => people.value.filter(p => p.name.includes(query.v
   (!filter.value || (filter.value==='none' ? !p.count : filter.value==='partial' ? p.count>0 && p.count<3 :
     filter.value==='full' ? p.count===3 : !p.done[filter.value]))))
 const targets = computed(() => Object.keys(person.value?.done || {}).filter(k => scope.value==='all'||scope.value===k))
+function workPhoto(row, size) {
+  const version = row.category === 'personal' && row.photo === 21 ? '?v=2' : ''
+  return '/api/v1/christmas/photos/'+row.category+'/'+row.photo+'/'+size+version
+}
 const ranking = computed(() => {
   const rows = state.value.works.filter(w => w.category===category.value).sort((a,b)=>b.votes-a.votes)
   const awards = category.value==='personal' ? ['一等奖','二等奖','二等奖','三等奖','三等奖','三等奖'] : ['获奖']
@@ -117,7 +121,7 @@ async function reset() {
         <el-table :data="ranking" max-height="62vh">
           <el-table-column prop="rank" label="排名" sortable width="90"><template #default="{row}">{{row.rank || '—'}}</template></el-table-column>
           <el-table-column label="作品" min-width="104"><template #default="{row}">
-            <el-image style="width:68px;height:56px" fit="contain" preview-teleported :src="'/api/v1/christmas/photos/'+category+'/'+row.photo+'/480'" :preview-src-list="['/api/v1/christmas/photos/'+category+'/'+row.photo+'/1800']"/>
+            <el-image style="width:68px;height:56px" fit="contain" preview-teleported :src="workPhoto(row,480)" :preview-src-list="[workPhoto(row,1800)]"/>
           </template></el-table-column>
           <el-table-column prop="author" label="参赛署名" sortable min-width="120"/>
           <el-table-column prop="votes" label="得票数" sortable min-width="100"/>
