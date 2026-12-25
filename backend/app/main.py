@@ -14,6 +14,7 @@ from app.api.routers import group_buy_inbound
 from app.api.routers import ocr
 from app.api.routers import inventory_watches
 from app.api.routers import annual_match
+from app.api.routers import christmas, christmas_admin
 
 
 @asynccontextmanager
@@ -68,6 +69,8 @@ def create_app() -> FastAPI:
 
     app.include_router(auth.router, prefix=settings.API_PREFIX)
     app.include_router(annual_match.router, prefix=settings.API_PREFIX)
+    app.include_router(christmas.router, prefix=settings.API_PREFIX)
+    app.include_router(christmas_admin.router, prefix=settings.API_PREFIX)
     app.include_router(annual_match.public_router, prefix=settings.API_PREFIX)
     app.include_router(ocr.router, prefix=settings.API_PREFIX)
     app.include_router(inventory_watches.router, prefix=settings.API_PREFIX)

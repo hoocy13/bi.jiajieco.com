@@ -35,6 +35,7 @@ const PendingAccess = () => import('../views/data/PendingAccess.vue')
 const Announcements = () => import('../views/data/Announcements.vue')
 
 const routes = [
+  { path: '/christmas-vote', component: () => import('../views/data/ChristmasVote.vue'), meta: { public: true, title: '圣诞照片投票' } },
   { path: '/', redirect: '/dashboard' },
   { path: '/login', component: Login, meta: { public: true } },
   { path: '/register', component: Register, meta: { public: true } },
@@ -47,6 +48,7 @@ const routes = [
     children: [
       { path: 'dashboard', component: Dashboard, meta: { title: '经营总览', permission: 'dashboard.view' } },
       { path: 'annual-match', component: () => import('../views/data/AnnualMatch.vue'), meta: { title: '年会赛事', permission: 'system.users.manage' } },
+      { path: 'tools/christmas-admin', component: () => import('../views/data/ChristmasAdmin.vue'), meta: { title: '圣诞投票管理', permission: 'system.users.manage' } },
       { path: 'group-buy', component: () => import('../views/data/GroupBuyManagement.vue'), meta: { title: '团购管理', permission: 'group_buy.manage' } },
       { path: 'group-buy/jd', redirect: '/group-buy/online' },
       { path: 'group-buy/online', component: () => import('../views/data/OnlineOrders.vue'), meta: { title: '线上 · 采购订单', permission: 'group_buy.manage' } },

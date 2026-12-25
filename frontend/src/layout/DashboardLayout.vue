@@ -108,6 +108,8 @@ const menuGroups = computed(() => [
     children: [
       { path: '/tools/document-recognition', label: '文档识别', permission: 'dashboard.view' },
       { path: '/annual-match', label: '年会赛事', permission: 'system.users.manage' },
+      { path: '/christmas-vote', label: '圣诞照片投票', permission: 'dashboard.view' },
+      { path: '/tools/christmas-admin', label: '圣诞投票管理', permission: 'system.users.manage' },
     ],
   },
   {
