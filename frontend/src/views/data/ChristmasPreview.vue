@@ -56,11 +56,7 @@ function drag(e) {
   if(Math.hypot(p.x-origin.x,p.y-origin.y)>4) dragging.value=true
   if(dragging.value) apply(origin,p,origin.scale)
 }
-function up(e) {
-  if(!origin || e.pointerType==='touch' || e.button!==0) return
-  if(!dragging.value) zoom(scale.value===1 ? 2 : 1,e)
-  cancel()
-}
+
 function start(e) {
   origin = snapshot(point(e.touches))
 }
@@ -86,7 +82,7 @@ function cancel() {
 <template>
   <div class="frame">
     <div ref="viewport" class="zoom" :class="{magnified:scale>1,dragging}"
-      @wheel.prevent="wheel" @pointerdown="down" @pointermove="drag" @pointerup="up" @pointercancel="cancel"
+      @wheel.prevent="wheel" @pointerdown="down" @pointermove="drag" @pointerup="cancel" @dblclick.prevent="zoom(scale===1 ? 2 : 1,$event)" @pointercancel="cancel"
       @touchstart="start" @touchmove.prevent="move" @touchend="end" @touchcancel="cancel">
       <img v-if="!loaded" :src="thumbnail" alt="" draggable="false" :style="{transform}" @load="measure">
       <img class="large" :src="image" :alt="alt" draggable="false" :style="{transform, opacity:loaded?1:0}"
